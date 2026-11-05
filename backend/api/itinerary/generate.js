@@ -1,5 +1,6 @@
 import { connectToDatabase } from '../../src/lib/db.js';
 import { generateItineraryAI } from '../../src/lib/gemini.js';
+import { getTripAdvisorAttractions } from '../../src/lib/tripadvisorAttractions.js';
 import { ItineraryItem } from '../../src/models/ItineraryItem.js';
 import { Trip } from '../../src/models/Trip.js';
 
@@ -50,12 +51,29 @@ export default async function handler(req, res) {
     // 1. Connect to MongoDB
     await connectToDatabase();
 
+    // 1.5 Fetch TripAdvisor attractions using Gemini 3.5 Flash Lite if documentId is provided
+    let tripAdvisorAttractions = [];
+    if (documentId) {
+      try {
+        const attractionsData = await getTripAdvisorAttractions({
+          documentId,
+          destination: destination.trim(),
+          apiKey,
+        });
+        tripAdvisorAttractions = attractionsData.attractions || [];
+      } catch (attractionErr) {
+        console.warn(`[Generate API] Could not fetch TripAdvisor attractions: ${attractionErr.message}`);
+      }
+    }
+
     // 2. Generate structured itinerary via Gemini AI
     const aiResult = await generateItineraryAI({
       destination: destination.trim(),
       startDate: tripStart,
       endDate: tripEnd,
       preferences: preferences || {},
+      tripAdvisorAttractions,
+      documentId,
       apiKey,
     });
 

@@ -1,7 +1,9 @@
+import 'dotenv/config';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import mongoose from 'mongoose';
 import aggregateHandler from '../api/cron/aggregate-advisories.js';
+import attractionsHandler from '../api/destinations/attractions.js';
 import healthHandler from '../api/health.js';
 import generateHandler from '../api/itinerary/generate.js';
 import healHandler from '../api/itinerary/heal.js';
@@ -9,6 +11,7 @@ import { fetchAdvisoryContent } from '../src/lib/advisoryFetcher.js';
 import { ADVISORY_SOURCES, getSourcesForCountry } from '../src/lib/advisorySources.js';
 import { parseAdvisoryForScams, parseJsonFromText } from '../src/lib/gemini.js';
 import { validateScamEntry } from '../src/lib/scamIngestion.js';
+import { extractGeoId, fetchTripAdvisorHtml } from '../src/lib/tripadvisorAttractions.js';
 import { Expense } from '../src/models/Expense.js';
 import { ItineraryItem } from '../src/models/ItineraryItem.js';
 import { ScamHotspot } from '../src/models/ScamHotspot.js';
@@ -615,6 +618,77 @@ await testAsync('aggregateHandler enforces CRON_SECRET when configured in enviro
       process.env.CRON_SECRET = originalSecret;
     }
   }
+});
+
+console.log('\n--- 8. Testing TripAdvisor HTML Fetching & Gemini 3.5 Flash-Lite Extraction ---');
+
+test('extractGeoId extracts numeric ID from diverse documentId formats', () => {
+  assert.strictEqual(extractGeoId('geo:298184'), '298184');
+  assert.strictEqual(extractGeoId('geo:187147'), '187147');
+  assert.strictEqual(extractGeoId('187791'), '187791');
+  assert.strictEqual(extractGeoId('location-geo:60763'), '60763');
+  assert.strictEqual(extractGeoId(null), null);
+  assert.strictEqual(extractGeoId(''), null);
+});
+
+await testAsync('fetchTripAdvisorHtml constructs valid target URL', async () => {
+  const result = await fetchTripAdvisorHtml('298184');
+  assert.strictEqual(
+    result.url,
+    'https://www.tripadvisor.com/Attractions-g298184-Activities-oa0.html'
+  );
+  assert.ok(result.status === 200 || result.status === 403);
+});
+
+await testAsync('attractionsHandler handles OPTIONS with 200 and CORS headers', async () => {
+  const req = { method: 'OPTIONS' };
+  const res = createMockRes();
+  await attractionsHandler(req, res);
+  assert.strictEqual(res.statusCode, 200);
+  assert.strictEqual(res.headers['Access-Control-Allow-Origin'], '*');
+});
+
+await testAsync('attractionsHandler rejects unsupported methods with 405', async () => {
+  const req = { method: 'POST' };
+  const res = createMockRes();
+  await attractionsHandler(req, res);
+  assert.strictEqual(res.statusCode, 405);
+  assert.strictEqual(res.data.success, false);
+});
+
+await testAsync('attractionsHandler returns 400 when documentId is missing', async () => {
+  const req = { method: 'GET', query: {} };
+  const res = createMockRes();
+  await attractionsHandler(req, res);
+  assert.strictEqual(res.statusCode, 400);
+  assert.strictEqual(res.data.success, false);
+  assert.ok(res.data.error.includes('Missing required query parameter'));
+});
+
+await testAsync('attractionsHandler returns structured attractions with gemini-3.5-flash-lite pipeline', async () => {
+  const req = {
+    method: 'GET',
+    query: {
+      documentId: 'geo:298184',
+      destination: 'Tokyo, Japan',
+    },
+  };
+  const res = createMockRes();
+  await attractionsHandler(req, res);
+
+  assert.strictEqual(res.statusCode, 200);
+  assert.strictEqual(res.data.success, true);
+  assert.strictEqual(res.data.geoId, '298184');
+  assert.strictEqual(
+    res.data.url,
+    'https://www.tripadvisor.com/Attractions-g298184-Activities-oa0.html'
+  );
+  assert.ok(Array.isArray(res.data.attractions));
+  assert.ok(res.data.attractions.length > 0, 'Expected extracted attractions');
+
+  const first = res.data.attractions[0];
+  assert.ok(first.title, 'Expected attraction title');
+  assert.ok(first.category, 'Expected attraction category');
 });
 
 console.log(`\n========================================`);

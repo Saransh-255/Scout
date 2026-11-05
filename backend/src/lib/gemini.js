@@ -51,6 +51,8 @@ export async function generateItineraryAI({
   startDate,
   endDate,
   preferences = {},
+  tripAdvisorAttractions = [],
+  documentId = null,
   apiKey,
 }) {
   const genAI = getGeminiClient(apiKey);
@@ -78,11 +80,28 @@ export async function generateItineraryAI({
     ? preferences.interests.join(', ')
     : 'General highlights, culture, food, and sightseeing';
 
+  const attractionsBlock =
+    Array.isArray(tripAdvisorAttractions) && tripAdvisorAttractions.length > 0
+      ? `
+TRIPADVISOR VERIFIED ATTRACTIONS FOR THIS DESTINATION (Document ID: ${documentId || 'N/A'}):
+${tripAdvisorAttractions
+  .map(
+    (a, i) =>
+      `${i + 1}. ${a.title} (${a.category || 'Attraction'})${a.rating ? ` - Rating: ${a.rating}/5` : ''}${a.description ? ` - ${a.description}` : ''}${a.neighborhood ? ` [Area: ${a.neighborhood}]` : ''}`
+  )
+  .join('\n')}
+
+INSTRUCTION: You MUST prominently incorporate these verified TripAdvisor attractions into the appropriate days of the itinerary.
+`
+      : '';
+
   const prompt = `
 You are Scout, an expert AI travel itinerary planner.
 Generate a structured, comprehensive, and realistic travel itinerary for the following trip:
 
 Destination: "${destination}"
+${documentId ? `TripAdvisor Destination ID: ${documentId}` : ''}
+${attractionsBlock}
 Dates: ${startDate} to ${endDate}
 Total Trip Duration: Exactly ${totalDays} day(s) (Day 1 through Day ${totalDays})
 Pacing: "${pacing}" -> ${pacingGuidance}
