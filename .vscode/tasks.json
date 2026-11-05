@@ -1,0 +1,38 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Start Expo Dev Server",
+      "type": "npm",
+      "script": "start",
+      "isBackground": true,
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Start Expo (Web)",
+      "type": "npm",
+      "script": "web",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Start Expo (iOS)",
+      "type": "npm",
+      "script": "ios",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Start Expo (Android)",
+      "type": "npm",
+      "script": "android",
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}
+

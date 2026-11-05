@@ -18,22 +18,17 @@ type TripGeneratorFormProps = {
   initialDocumentId?: string;
   initialStartDate?: string;
   initialEndDate?: string;
+  onDestinationChange?: (destination: string) => void;
   onGenerate: (payload: GenerateItineraryPayload) => void;
   isLoading: boolean;
 };
-
-const SUGGESTIONS = [
-  { name: 'Tokyo, Japan', document_id: 'geo:298184' },
-  { name: 'Kyoto, Japan', document_id: 'geo:298564' },
-  { name: 'Rome, Italy', document_id: 'geo:187791' },
-  { name: 'Barcelona, Spain', document_id: 'geo:187497' },
-];
 
 export function TripGeneratorForm({
   initialDestination = '',
   initialDocumentId = '',
   initialStartDate,
   initialEndDate,
+  onDestinationChange,
   onGenerate,
   isLoading,
 }: TripGeneratorFormProps) {
@@ -90,11 +85,12 @@ export function TripGeneratorForm({
     };
   }, [destination, documentId]);
 
-  const handleSelectSuggestion = (item: { name: string; document_id: string }) => {
+  const handleSelectTypeAhead = (item: { name: string; document_id: string }) => {
     setDestination(item.name);
     setDocumentId(item.document_id);
     setTypeAheadResults([]);
     if (error) setError(null);
+    onDestinationChange?.(item.name);
   };
 
   const toggleInterest = (interest: string) => {
@@ -158,6 +154,7 @@ export function TripGeneratorForm({
             setDestination(v);
             setDocumentId(null); // Reset documentId when user manually edits input
             if (error) setError(null);
+            onDestinationChange?.(v);
           }}
           editable={!isLoading}
           returnKeyType="done"
@@ -168,6 +165,7 @@ export function TripGeneratorForm({
               setDestination('');
               setDocumentId(null);
               setTypeAheadResults([]);
+              onDestinationChange?.('');
             }}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
@@ -200,7 +198,7 @@ export function TripGeneratorForm({
             <TouchableOpacity
               key={item.document_id}
               style={styles.typeAheadItem}
-              onPress={() => handleSelectSuggestion(item)}
+              onPress={() => handleSelectTypeAhead(item)}
             >
               <View style={styles.typeAheadItemLeft}>
                 <Text style={styles.typeAheadItemName}>{item.name}</Text>
@@ -215,30 +213,6 @@ export function TripGeneratorForm({
           ))}
         </View>
       ) : null}
-
-      {/* Quick Destination Suggestions */}
-      <View style={styles.suggestionsRow}>
-        {SUGGESTIONS.map((sug) => (
-          <TouchableOpacity
-            key={sug.document_id}
-            style={[
-              styles.suggestionChip,
-              destination === sug.name && styles.suggestionChipActive,
-            ]}
-            onPress={() => handleSelectSuggestion(sug)}
-            disabled={isLoading}
-          >
-            <Text
-              style={[
-                styles.suggestionText,
-                destination === sug.name && styles.suggestionTextActive,
-              ]}
-            >
-              {sug.name}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
 
       {/* Date Pickers */}
       <Text style={[styles.label, { marginTop: 18 }]}>Planned Trip Dates</Text>
@@ -474,30 +448,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#0f172a',
     padding: 0,
-  },
-  suggestionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 10,
-  },
-  suggestionChip: {
-    backgroundColor: '#f1f5f9',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-  },
-  suggestionChipActive: {
-    backgroundColor: '#dbeafe',
-  },
-  suggestionText: {
-    fontSize: 12,
-    color: '#475569',
-    fontWeight: '500',
-  },
-  suggestionTextActive: {
-    color: '#1d4ed8',
-    fontWeight: '700',
   },
   chipsRow: {
     flexDirection: 'row',

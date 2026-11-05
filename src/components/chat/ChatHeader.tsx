@@ -3,23 +3,60 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { TravelData } from '@/types/travel';
 import { formatDisplayDate } from '@/utils/date';
 
-type ChatHeaderProps = {
+export type ChatHeaderProps = {
   travelData?: TravelData | null;
+  activeDestination?: string | null;
+  activeStartDate?: string | null;
+  activeEndDate?: string | null;
   onChangeKey: () => void;
 };
 
-export function ChatHeader({ travelData, onChangeKey }: ChatHeaderProps) {
+export function ChatHeader({
+  travelData,
+  activeDestination,
+  activeStartDate,
+  activeEndDate,
+  onChangeKey,
+}: ChatHeaderProps) {
+  const destination = (activeDestination || travelData?.destination || '').trim();
+  const startDate = activeStartDate || travelData?.startDate;
+  const endDate = activeEndDate || travelData?.endDate;
+  const hasDates = Boolean(startDate && endDate);
+
   return (
     <View style={styles.header}>
       <View style={styles.titleCol}>
-        <Text style={styles.headerTitle}>Scout</Text>
-        {travelData?.destination ? (
-          <Text style={styles.tripBadge} numberOfLines={1}>
-            📍 {travelData.destination} ({formatDisplayDate(travelData.startDate)} – {formatDisplayDate(travelData.endDate)})
+        <View style={styles.brandRow}>
+          <Text style={styles.headerTitle}>Scout</Text>
+          <View style={styles.liveIndicator} />
+        </View>
+
+        {destination ? (
+          <View style={styles.badgeRow}>
+            <View style={styles.locationPill}>
+              <Text style={styles.locationIcon}>📍</Text>
+              <Text style={styles.destinationText} numberOfLines={1}>
+                {destination}
+              </Text>
+            </View>
+            {hasDates ? (
+              <Text style={styles.datesBadge} numberOfLines={1}>
+                {formatDisplayDate(startDate!)} – {formatDisplayDate(endDate!)}
+              </Text>
+            ) : null}
+          </View>
+        ) : (
+          <Text style={styles.noDestinationText} numberOfLines={1}>
+            📍 Select a destination to begin
           </Text>
-        ) : null}
+        )}
       </View>
-      <TouchableOpacity onPress={onChangeKey} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+
+      <TouchableOpacity
+        style={styles.changeKeyBtn}
+        onPress={onChangeKey}
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      >
         <Text style={styles.changeKeyText}>Change Key</Text>
       </TouchableOpacity>
     </View>
@@ -41,21 +78,68 @@ const styles = StyleSheet.create({
     flex: 1,
     marginRight: 12,
   },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   headerTitle: {
     fontSize: 18,
     fontWeight: '700',
     color: '#0f172a',
+    letterSpacing: -0.3,
   },
-  tripBadge: {
+  liveIndicator: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#10b981',
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 4,
+    flexWrap: 'nowrap',
+    gap: 6,
+  },
+  locationPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#eff6ff',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    maxWidth: '65%',
+  },
+  locationIcon: {
+    fontSize: 11,
+    marginRight: 4,
+  },
+  destinationText: {
     fontSize: 12,
+    fontWeight: '700',
+    color: '#1d4ed8',
+  },
+  datesBadge: {
+    fontSize: 11,
     color: '#64748b',
-    marginTop: 2,
     fontWeight: '500',
   },
+  noDestinationText: {
+    fontSize: 12,
+    color: '#94a3b8',
+    marginTop: 4,
+    fontWeight: '500',
+  },
+  changeKeyBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    backgroundColor: '#f8fafc',
+  },
   changeKeyText: {
-    fontSize: 14,
+    fontSize: 13,
     color: '#2563eb',
     fontWeight: '600',
   },
 });
-

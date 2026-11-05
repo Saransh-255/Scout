@@ -1,5 +1,4 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { buildCuratedFallbackPlan } from './curatedDestinations.js';
 
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
 
@@ -152,11 +151,12 @@ EXPECTED JSON SCHEMA:
 
   const candidateModels = [
     process.env.GEMINI_MODEL,
+    'gemini-flash-lite-latest',
+    'gemini-3.1-flash-lite',
     'gemini-3.6-flash',
     'gemini-3.5-flash',
     'gemini-3.8-flash',
-    'gemini-3.7-flash',
-    'gemini-3-flash-preview',
+    'gemini-flash-latest',
   ].filter(Boolean);
 
   let lastError = null;
@@ -209,14 +209,7 @@ EXPECTED JSON SCHEMA:
     }
   }
 
-  // If all candidate AI models fail, fall back to the curated destination engine
-  console.warn('[Gemini AI] All AI models failed. Using rich curated destination fallback.');
-  return buildCuratedFallbackPlan({
-    destination,
-    startDate,
-    endDate,
-    preferences,
-  });
+  throw lastError || new Error(`Gemini AI itinerary generation failed for ${destination}`);
 }
 
 /**

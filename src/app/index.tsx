@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -16,6 +16,7 @@ import { ItineraryView } from '@/components/itinerary/ItineraryView';
 import { useAuth, useTravel } from '@/context';
 import { sendChatMessage } from '@/services/gemini';
 import { Message } from '@/types/chat';
+import { Trip } from '@/types/itinerary';
 
 type MainViewTab = 'itinerary' | 'chat';
 
@@ -24,9 +25,17 @@ export default function MainAppScreen() {
   const { travelData } = useTravel();
 
   const [activeTab, setActiveTab] = useState<MainViewTab>('itinerary');
+  const [activeTrip, setActiveTrip] = useState<Trip | null>(null);
+  const [activeDestination, setActiveDestination] = useState<string>(travelData?.destination || '');
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputMessage, setInputMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    if (travelData?.destination && !activeDestination) {
+      setActiveDestination(travelData.destination);
+    }
+  }, [travelData?.destination]);
 
   const handleSendMessage = async () => {
     if (!inputMessage.trim() || isLoading || !apiKey) return;
@@ -55,7 +64,13 @@ export default function MainAppScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* Top Header with Travel info & Change Key */}
-      <ChatHeader travelData={travelData} onChangeKey={signOut} />
+      <ChatHeader
+        travelData={travelData}
+        activeDestination={activeTrip?.destination || activeDestination}
+        activeStartDate={activeTrip?.startDate ? String(activeTrip.startDate) : travelData?.startDate}
+        activeEndDate={activeTrip?.endDate ? String(activeTrip.endDate) : travelData?.endDate}
+        onChangeKey={signOut}
+      />
 
       {/* Mode Switcher Tabs */}
       <View style={styles.tabsContainer}>
@@ -84,7 +99,15 @@ export default function MainAppScreen() {
 
       {/* Screen Body */}
       {activeTab === 'itinerary' ? (
-        <ItineraryView />
+        <ItineraryView
+          onDestinationChange={(dest) => setActiveDestination(dest)}
+          onTripChange={(t) => {
+            setActiveTrip(t);
+            if (t?.destination) {
+              setActiveDestination(t.destination);
+            }
+          }}
+        />
       ) : (
         <KeyboardAvoidingView
           style={styles.chatContainer}

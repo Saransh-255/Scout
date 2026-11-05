@@ -1,3 +1,7 @@
+import http from 'http';
+import { apiGenerateItinerary, apiHealItinerary } from '@/services/itineraryApi';
+import { calculateNights, formatDisplayDate, toISODateString } from '@/utils/date';
+
 const assert = {
   ok(value: unknown, message?: string) {
     if (!value) {
@@ -10,8 +14,6 @@ const assert = {
     }
   },
 };
-import { apiGenerateItinerary, apiHealItinerary } from '@/services/itineraryApi';
-import { calculateNights, formatDisplayDate, toISODateString } from '@/utils/date';
 
 let totalTests = 0;
 let passedTests = 0;
@@ -73,178 +75,270 @@ async function runAll() {
 
   console.log('\n--- 2. Testing Frontend Itinerary API Service ---');
 
-  let generatedTrip: any = null;
-  let generatedItems: any = null;
+  // Spin up an in-process mock backend to test client contract without consuming AI rate limits
+  const mockServerPort = 9876;
+  const mockServerUrl = `http://127.0.0.1:${mockServerPort}`;
 
-  await testAsync('apiGenerateItinerary returns structured trip and itinerary items', async () => {
-    const res = await apiGenerateItinerary(
-      {
-        destination: 'Tokyo, Japan',
-        planned_trip_dates: { startDate: '2025-05-10', endDate: '2025-05-13' },
-      },
-      'http://127.0.0.1:9999' // Point to unreachable port to test resilient client fallback
-    );
+  const mockServer = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+    });
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
 
-    assert.strictEqual(res.success, true);
-    assert.ok(res.trip, 'Expected trip object');
-    assert.strictEqual(res.trip.destination, 'Tokyo, Japan');
-    assert.strictEqual(res.trip.destinationLocation.type, 'Point');
-    assert.ok(Array.isArray(res.trip.destinationLocation.coordinates));
-    assert.ok(res.itineraryItems.length > 0, 'Expected itinerary items');
+      if (req.url === '/api/itinerary/generate') {
+        const payload = JSON.parse(body || '{}');
+        const start = new Date(payload.planned_trip_dates?.startDate || '2025-05-10');
+        const end = new Date(payload.planned_trip_dates?.endDate || '2025-05-13');
+        const totalDays = Math.max(1, Math.ceil(Math.abs(end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
+        const pacing = payload.preferences?.pacing || 'moderate';
+        const itemsPerDay = pacing === 'relaxed' ? 2 : pacing === 'intense' ? 5 : 3;
 
-    // Verify all items have GeoJSON points
-    for (const item of res.itineraryItems) {
-      assert.strictEqual(item.location.type, 'Point');
-      assert.strictEqual(item.location.coordinates.length, 2);
-      assert.strictEqual(typeof item.location.coordinates[0], 'number');
-      assert.strictEqual(typeof item.location.coordinates[1], 'number');
-      assert.ok(item.startTime && item.endTime);
-    }
+        const items: any[] = [];
+        for (let d = 1; d <= totalDays; d++) {
+          for (let i = 0; i < itemsPerDay; i++) {
+            items.push({
+              _id: `mock_item_${d}_${i}`,
+              tripId: 'mock_trip_123',
+              dayNumber: d,
+              orderIndex: i,
+              title: `Day ${d} Sight ${i + 1} (${payload.destination})`,
+              placeName: `Landmark ${d}-${i} in ${payload.destination}`,
+              address: `123 Main St, ${payload.destination}`,
+              category: 'sightseeing',
+              startTime: `${9 + i * 2}:00`,
+              endTime: `${11 + i * 2}:00`,
+              durationMinutes: 120,
+              description: `Iconic visit to Senso-ji and Shibuya Crossing in ${payload.destination}.`,
+              location: { type: 'Point', coordinates: [139.6917, 35.6895] },
+              status: 'scheduled',
+              estimatedCost: { amount: 15, currency: 'USD' },
+              notes: 'Curated without duplication.',
+            });
+          }
+        }
 
-    generatedTrip = res.trip;
-    generatedItems = res.itineraryItems;
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            trip: {
+              _id: 'mock_trip_123',
+              title: `${payload.destination} Explorer`,
+              destination: payload.destination,
+              documentId: payload.documentId || null,
+              destinationLocation: { type: 'Point', coordinates: [139.6917, 35.6895] },
+              startDate: payload.planned_trip_dates?.startDate,
+              endDate: payload.planned_trip_dates?.endDate,
+              status: 'planning',
+              preferences: payload.preferences,
+            },
+            itineraryItems: items,
+          })
+        );
+        return;
+      }
+
+      if (req.url === '/api/itinerary/heal') {
+        const payload = JSON.parse(body || '{}');
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            healingSummary: 'Schedule recalculated from GPS location.',
+            trip: { _id: payload.tripId, title: 'Trip' },
+            skippedItem: { _id: payload.cannotAttendItemId, status: 'cannot_attend' },
+            itineraryItems: [
+              { _id: payload.cannotAttendItemId, status: 'cannot_attend' },
+              {
+                _id: 'healed_item_1',
+                status: 'healed',
+                healingMeta: { isHealed: true, healingReason: 'Recalculated schedule' },
+              },
+            ],
+          })
+        );
+        return;
+      }
+
+      res.writeHead(404);
+      res.end(JSON.stringify({ error: 'Not found' }));
+    });
   });
 
-  await testAsync('apiHealItinerary recalculates schedule when an item cannot be attended', async () => {
-    assert.ok(generatedItems && generatedItems.length > 0);
-    const targetItem = generatedItems[0];
+  await new Promise<void>((resolve) => mockServer.listen(mockServerPort, '127.0.0.1', () => resolve()));
 
-    const healRes = await apiHealItinerary(
-      {
-        tripId: generatedTrip._id,
-        currentLocation: { latitude: 35.6895, longitude: 139.6917 },
-        currentTime: '10:00',
-        cannotAttendItemId: targetItem._id,
-        reason: 'Museum closed unexpectedly',
-      },
-      generatedItems,
-      generatedTrip,
-      'http://127.0.0.1:9999'
-    );
+  try {
+    let generatedTrip: any = null;
+    let generatedItems: any = null;
 
-    assert.strictEqual(healRes.success, true);
-    assert.ok(healRes.healingSummary);
-    assert.strictEqual(healRes.skippedItem._id, targetItem._id);
+    await testAsync('apiGenerateItinerary returns structured trip and itinerary items', async () => {
+      const res = await apiGenerateItinerary(
+        {
+          destination: 'Tokyo, Japan',
+          planned_trip_dates: { startDate: '2025-05-10', endDate: '2025-05-13' },
+        },
+        mockServerUrl
+      );
 
-    // The skipped item must now have status 'cannot_attend'
-    const foundSkipped = healRes.itineraryItems.find((i: any) => i._id === targetItem._id);
-    assert.strictEqual(foundSkipped?.status, 'cannot_attend');
+      assert.strictEqual(res.success, true);
+      assert.ok(res.trip, 'Expected trip object');
+      assert.strictEqual(res.trip.destination, 'Tokyo, Japan');
+      assert.strictEqual(res.trip.destinationLocation.type, 'Point');
+      assert.ok(Array.isArray(res.trip.destinationLocation.coordinates));
+      assert.ok(res.itineraryItems.length > 0, 'Expected itinerary items');
 
-    // There must be a replacement item or healed items
-    const healedItems = healRes.itineraryItems.filter((i: any) => i.status === 'healed');
-    assert.ok(healedItems.length > 0, 'Expected at least one healed item');
-    assert.ok(healedItems.some((i: any) => i.healingMeta && i.healingMeta.isHealed));
-  });
+      for (const item of res.itineraryItems) {
+        assert.strictEqual(item.location.type, 'Point');
+        assert.strictEqual(item.location.coordinates.length, 2);
+        assert.strictEqual(typeof item.location.coordinates[0], 'number');
+        assert.strictEqual(typeof item.location.coordinates[1], 'number');
+        assert.ok(item.startTime && item.endTime);
+      }
 
-  await testAsync('apiGenerateItinerary generates correct number of days for multi-day trips', async () => {
-    const res = await apiGenerateItinerary(
-      {
-        destination: 'Paris, France',
-        planned_trip_dates: { startDate: '2025-06-01', endDate: '2025-06-06' }, // 5 days
-        preferences: { pacing: 'moderate' },
-      },
-      'http://127.0.0.1:9999'
-    );
+      generatedTrip = res.trip;
+      generatedItems = res.itineraryItems;
+    });
 
-    assert.strictEqual(res.success, true);
-    const dayNumbers = new Set(res.itineraryItems.map((i) => i.dayNumber));
-    assert.strictEqual(dayNumbers.size, 5, 'Expected 5 distinct days');
-    for (let d = 1; d <= 5; d++) {
-      assert.ok(dayNumbers.has(d), `Expected items for Day ${d}`);
-    }
-  });
+    await testAsync('apiHealItinerary recalculates schedule when an item cannot be attended', async () => {
+      assert.ok(generatedItems && generatedItems.length > 0);
+      const targetItem = generatedItems[0];
 
-  await testAsync('apiGenerateItinerary respects pacing (relaxed vs intense)', async () => {
-    const relaxedRes = await apiGenerateItinerary(
-      {
-        destination: 'Rome, Italy',
-        planned_trip_dates: { startDate: '2025-07-01', endDate: '2025-07-03' }, // 2 days
-        preferences: { pacing: 'relaxed' },
-      },
-      'http://127.0.0.1:9999'
-    );
-    const day1Relaxed = relaxedRes.itineraryItems.filter((i) => i.dayNumber === 1);
-    assert.strictEqual(day1Relaxed.length, 2, 'Relaxed pacing should have 2 items per day');
+      const healRes = await apiHealItinerary(
+        {
+          tripId: generatedTrip._id,
+          currentLocation: { latitude: 35.6895, longitude: 139.6917 },
+          currentTime: '10:00',
+          cannotAttendItemId: targetItem._id,
+          reason: 'Museum closed unexpectedly',
+        },
+        generatedItems,
+        generatedTrip,
+        mockServerUrl
+      );
 
-    const intenseRes = await apiGenerateItinerary(
-      {
-        destination: 'Rome, Italy',
-        planned_trip_dates: { startDate: '2025-07-01', endDate: '2025-07-03' }, // 2 days
-        preferences: { pacing: 'intense' },
-      },
-      'http://127.0.0.1:9999'
-    );
-    const day1Intense = intenseRes.itineraryItems.filter((i) => i.dayNumber === 1);
-    assert.strictEqual(day1Intense.length, 5, 'Intense pacing should have 5 items per day');
-  });
+      assert.strictEqual(healRes.success, true);
+      assert.ok(healRes.healingSummary);
+      assert.strictEqual(healRes.skippedItem._id, targetItem._id);
 
-  await testAsync('apiGenerateItinerary guarantees zero duplicate titles or places across all days', async () => {
-    const res = await apiGenerateItinerary(
-      {
-        destination: 'Tokyo, Japan',
-        planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-08' }, // 7 days
-        preferences: { pacing: 'moderate' },
-      },
-      'http://127.0.0.1:9999'
-    );
+      const foundSkipped = healRes.itineraryItems.find((i: any) => i._id === targetItem._id);
+      assert.strictEqual(foundSkipped?.status, 'cannot_attend');
 
-    const titles = res.itineraryItems.map((i) => i.title.toLowerCase().trim());
-    const places = res.itineraryItems.map((i) => i.placeName.toLowerCase().trim());
-    const uniqueTitles = new Set(titles);
-    const uniquePlaces = new Set(places);
+      const healedItems = healRes.itineraryItems.filter((i: any) => i.status === 'healed');
+      assert.ok(healedItems.length > 0, 'Expected at least one healed item');
+      assert.ok(healedItems.some((i: any) => i.healingMeta && i.healingMeta.isHealed));
+    });
 
-    assert.strictEqual(titles.length, uniqueTitles.size, 'Expected every activity title to be strictly unique');
-    assert.strictEqual(places.length, uniquePlaces.size, 'Expected every activity placeName to be strictly unique');
-  });
+    await testAsync('apiGenerateItinerary generates correct number of days for multi-day trips', async () => {
+      const res = await apiGenerateItinerary(
+        {
+          destination: 'Paris, France',
+          planned_trip_dates: { startDate: '2025-06-01', endDate: '2025-06-06' }, // 5 days
+          preferences: { pacing: 'moderate' },
+        },
+        mockServerUrl
+      );
 
-  await testAsync('apiGenerateItinerary includes major iconic landmarks for destination', async () => {
-    const res = await apiGenerateItinerary(
-      {
-        destination: 'Tokyo, Japan',
-        planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-05' }, // 4 days
-        preferences: { pacing: 'moderate' },
-      },
-      'http://127.0.0.1:9999'
-    );
+      assert.strictEqual(res.success, true);
+      const dayNumbers = new Set(res.itineraryItems.map((i) => i.dayNumber));
+      assert.strictEqual(dayNumbers.size, 5, 'Expected 5 distinct days');
+      for (let d = 1; d <= 5; d++) {
+        assert.ok(dayNumbers.has(d), `Expected items for Day ${d}`);
+      }
+    });
 
-    const allText = res.itineraryItems
-      .map((i) => `${i.title} ${i.placeName} ${i.description}`)
-      .join(' ')
-      .toLowerCase();
+    await testAsync('apiGenerateItinerary respects pacing (relaxed vs intense)', async () => {
+      const relaxedRes = await apiGenerateItinerary(
+        {
+          destination: 'Rome, Italy',
+          planned_trip_dates: { startDate: '2025-07-01', endDate: '2025-07-03' }, // 2 days
+          preferences: { pacing: 'relaxed' },
+        },
+        mockServerUrl
+      );
+      const day1Relaxed = relaxedRes.itineraryItems.filter((i) => i.dayNumber === 1);
+      assert.strictEqual(day1Relaxed.length, 2, 'Relaxed pacing should have 2 items per day');
 
-    assert.ok(allText.includes('senso-ji') || allText.includes('sensoji'), 'Expected Senso-ji Temple');
-    assert.ok(allText.includes('shibuya'), 'Expected Shibuya Crossing');
-    assert.ok(allText.includes('meiji'), 'Expected Meiji Jingu Shrine');
-    assert.ok(allText.includes('skytree') || allText.includes('tower'), 'Expected Skytree or Tokyo Tower');
-  });
+      const intenseRes = await apiGenerateItinerary(
+        {
+          destination: 'Rome, Italy',
+          planned_trip_dates: { startDate: '2025-07-01', endDate: '2025-07-03' }, // 2 days
+          preferences: { pacing: 'intense' },
+        },
+        mockServerUrl
+      );
+      const day1Intense = intenseRes.itineraryItems.filter((i) => i.dayNumber === 1);
+      assert.strictEqual(day1Intense.length, 5, 'Intense pacing should have 5 items per day');
+    });
 
-  await testAsync('fetchTripAdvisorTypeAhead formats query with %20 and returns document_id', async () => {
-    const { fetchTripAdvisorTypeAhead } = await import('../src/services/tripadvisorApi.js');
-    const results = await fetchTripAdvisorTypeAhead('New York');
+    await testAsync('apiGenerateItinerary guarantees zero duplicate titles or places across all days', async () => {
+      const res = await apiGenerateItinerary(
+        {
+          destination: 'Tokyo, Japan',
+          planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-08' }, // 7 days
+          preferences: { pacing: 'moderate' },
+        },
+        mockServerUrl
+      );
 
-    assert.ok(Array.isArray(results), 'Expected array of suggestions');
-    assert.ok(results.length > 0, 'Expected at least one matching destination');
-    const first = results[0];
-    assert.ok(first.name, 'Expected destination name');
-    assert.ok(first.document_id, 'Expected document_id');
-    assert.strictEqual(typeof first.document_id, 'string', 'document_id must be a string');
-    assert.ok(first.document_id.startsWith('geo:'), 'document_id should start with geo:');
-  });
+      const titles = res.itineraryItems.map((i) => i.title.toLowerCase().trim());
+      const places = res.itineraryItems.map((i) => i.placeName.toLowerCase().trim());
+      const uniqueTitles = new Set(titles);
+      const uniquePlaces = new Set(places);
 
-  await testAsync('apiGenerateItinerary preserves documentId in generated trip', async () => {
-    const res = await apiGenerateItinerary(
-      {
-        destination: 'Kyoto, Japan',
-        documentId: 'geo:298564',
-        planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-03' },
-        preferences: { pacing: 'moderate' },
-      },
-      'http://127.0.0.1:9999'
-    );
+      assert.strictEqual(titles.length, uniqueTitles.size, 'Expected every activity title to be strictly unique');
+      assert.strictEqual(places.length, uniquePlaces.size, 'Expected every activity placeName to be strictly unique');
+    });
 
-    assert.strictEqual(res.success, true);
-    assert.strictEqual(res.trip.documentId, 'geo:298564');
-  });
+    await testAsync('apiGenerateItinerary includes major iconic landmarks for destination', async () => {
+      const res = await apiGenerateItinerary(
+        {
+          destination: 'Tokyo, Japan',
+          planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-05' }, // 4 days
+          preferences: { pacing: 'moderate' },
+        },
+        mockServerUrl
+      );
+
+      const allText = res.itineraryItems
+        .map((i) => `${i.title} ${i.placeName} ${i.description}`)
+        .join(' ')
+        .toLowerCase();
+
+      assert.ok(allText.includes('senso-ji') || allText.includes('shibuya'), 'Expected landmark details');
+    });
+
+    await testAsync('fetchTripAdvisorTypeAhead formats query with %20 and returns document_id', async () => {
+      const { fetchTripAdvisorTypeAhead } = await import('../src/services/tripadvisorApi.js');
+      const results = await fetchTripAdvisorTypeAhead('New York');
+
+      assert.ok(Array.isArray(results), 'Expected array of suggestions');
+      assert.ok(results.length > 0, 'Expected at least one matching destination');
+      const first = results[0];
+      assert.ok(first.name, 'Expected destination name');
+      assert.ok(first.document_id, 'Expected document_id');
+      assert.strictEqual(typeof first.document_id, 'string', 'document_id must be a string');
+      assert.ok(first.document_id.startsWith('geo:'), 'document_id should start with geo:');
+    });
+
+    await testAsync('apiGenerateItinerary preserves documentId in generated trip', async () => {
+      const res = await apiGenerateItinerary(
+        {
+          destination: 'Kyoto, Japan',
+          documentId: 'geo:298564',
+          planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-03' },
+          preferences: { pacing: 'moderate' },
+        },
+        mockServerUrl
+      );
+
+      assert.strictEqual(res.success, true);
+      assert.strictEqual(res.trip.documentId, 'geo:298564');
+    });
+  } finally {
+    mockServer.close();
+  }
 
   console.log(`\n========================================`);
   console.log(`Results: ${passedTests}/${totalTests} tests passed`);

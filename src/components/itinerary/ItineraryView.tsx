@@ -16,9 +16,14 @@ import { getCurrentCoordinates } from '@/utils/location';
 import { ItineraryTimeline } from './ItineraryTimeline';
 import { TripGeneratorForm } from './TripGeneratorForm';
 
-export function ItineraryView() {
+type ItineraryViewProps = {
+  onDestinationChange?: (destination: string) => void;
+  onTripChange?: (trip: Trip | null) => void;
+};
+
+export function ItineraryView({ onDestinationChange, onTripChange }: ItineraryViewProps) {
   const { apiKey } = useAuth();
-  const { travelData } = useTravel();
+  const { travelData, saveTravelDetails } = useTravel();
 
   const [trip, setTrip] = useState<Trip | null>(null);
   const [itineraryItems, setItineraryItems] = useState<ItineraryItem[]>([]);
@@ -26,11 +31,12 @@ export function ItineraryView() {
   const [healingItemId, setHealingItemId] = useState<string | null>(null);
   const [healingSummary, setHealingSummary] = useState<string | null>(null);
 
-  // Pre-load initial trip if user completed onboarding with destination & dates
+  // Synchronize trip destination if travelData changes
   useEffect(() => {
-    // If we don't have a generated trip yet but user set travel data in onboarding,
-    // we can either leave the form pre-filled or offer quick generation.
-  }, [travelData]);
+    if (travelData?.destination && !trip) {
+      onDestinationChange?.(travelData.destination);
+    }
+  }, [travelData?.destination]);
 
   const handleGenerate = async (payload: GenerateItineraryPayload) => {
     setIsGenerating(true);
@@ -44,6 +50,30 @@ export function ItineraryView() {
 
       setTrip(response.trip);
       setItineraryItems(response.itineraryItems || []);
+
+      // Notify parent app of active trip & update dynamic destination
+      onTripChange?.(response.trip);
+      if (response.trip?.destination) {
+        onDestinationChange?.(response.trip.destination);
+      }
+
+      const sDate =
+        payload.planned_trip_dates?.startDate ||
+        payload.startDate ||
+        new Date().toISOString().split('T')[0];
+      const eDate =
+        payload.planned_trip_dates?.endDate ||
+        payload.endDate ||
+        new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+
+      // Persist in TravelContext so all components stay reactive
+      await saveTravelDetails({
+        destination: response.trip?.destination || payload.destination,
+        startDate: sDate,
+        endDate: eDate,
+        pacing: (payload.preferences?.pacing as 'relaxed' | 'moderate' | 'intense') || 'moderate',
+        documentId: response.trip?.documentId || payload.documentId || null,
+      });
     } catch (err: any) {
       console.error('Error generating itinerary:', err);
       Alert.alert(
@@ -125,6 +155,7 @@ export function ItineraryView() {
             setTrip(null);
             setItineraryItems([]);
             setHealingSummary(null);
+            onTripChange?.(null);
           },
         },
       ]
@@ -140,8 +171,10 @@ export function ItineraryView() {
       {!trip ? (
         <TripGeneratorForm
           initialDestination={travelData?.destination || ''}
+          initialDocumentId={travelData?.documentId || undefined}
           initialStartDate={travelData?.startDate}
           initialEndDate={travelData?.endDate}
+          onDestinationChange={onDestinationChange}
           onGenerate={handleGenerate}
           isLoading={isGenerating}
         />
@@ -168,4 +201,3 @@ const styles = StyleSheet.create({
     padding: 16,
   },
 });
-
