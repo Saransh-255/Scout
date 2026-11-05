@@ -1,0 +1,11 @@
+# EAS Build ignore file
+node_modules/
+.expo/
+dist/
+web-build/
+backend/
+.git/
+.vscode/
+scripts/
+*.apk
+*.log

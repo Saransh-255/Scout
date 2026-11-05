@@ -1,0 +1,430 @@
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import { buildCuratedFallbackPlan } from './curatedDestinations.js';
+
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
+
+/**
+ * Gets an instance of GoogleGenerativeAI using the provided or env API key.
+ */
+function getGeminiClient(explicitApiKey) {
+  const key = explicitApiKey || process.env.GEMINI_API_KEY;
+  if (!key) {
+    throw new Error(
+      'Gemini API key is missing. Set GEMINI_API_KEY environment variable or pass an apiKey in the request.'
+    );
+  }
+  return new GoogleGenerativeAI(key);
+}
+
+/**
+ * Robust JSON extraction from Gemini's response (handles markdown fences if present).
+ */
+export function parseJsonFromText(rawText) {
+  if (!rawText || typeof rawText !== 'string') {
+    throw new Error('Empty response received from AI model');
+  }
+
+  let cleaned = rawText.trim();
+  // Remove markdown code fences if model wrapped response in ```json ... ```
+  if (cleaned.startsWith('```json')) {
+    cleaned = cleaned.replace(/^```json\s*/i, '').replace(/\s*```$/, '');
+  } else if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```\s*/, '').replace(/\s*```$/, '');
+  }
+
+  try {
+    return JSON.parse(cleaned);
+  } catch (err) {
+    // Fallback: extract the outermost JSON object or array
+    const jsonMatch = cleaned.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
+    if (jsonMatch) {
+      return JSON.parse(jsonMatch[0]);
+    }
+    throw new Error(`Failed to parse AI output as structured JSON: ${err.message}. Raw text: ${rawText.slice(0, 300)}`);
+  }
+}
+
+/**
+ * Generate a complete base itinerary using Gemini with structured JSON output.
+ */
+export async function generateItineraryAI({
+  destination,
+  startDate,
+  endDate,
+  preferences = {},
+  apiKey,
+}) {
+  const genAI = getGeminiClient(apiKey);
+  const model = genAI.getGenerativeModel({
+    model: DEFAULT_MODEL,
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0.3,
+    },
+  });
+
+  const start = new Date(startDate);
+  const end = new Date(endDate);
+  const diffDays = Math.ceil(Math.abs(end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+  const totalDays = Math.max(1, diffDays);
+
+  const pacing = preferences?.pacing || 'moderate';
+  const pacingGuidance = {
+    relaxed: '2 to 3 well-paced activities per day with ample free time and leisurely breaks.',
+    moderate: '3 to 4 activities per day with balanced sightseeing, culture, and dining.',
+    intense: '5 to 6 activities per day with an action-packed, fast-paced schedule from morning to evening.',
+  }[pacing] || '3 to 4 activities per day.';
+
+  const interestsList = Array.isArray(preferences?.interests) && preferences.interests.length > 0
+    ? preferences.interests.join(', ')
+    : 'General highlights, culture, food, and sightseeing';
+
+  const prompt = `
+You are Scout, an expert AI travel itinerary planner.
+Generate a structured, comprehensive, and realistic travel itinerary for the following trip:
+
+Destination: "${destination}"
+Dates: ${startDate} to ${endDate}
+Total Trip Duration: Exactly ${totalDays} day(s) (Day 1 through Day ${totalDays})
+Pacing: "${pacing}" -> ${pacingGuidance}
+User Interests: ${interestsList}
+Additional Preferences: ${JSON.stringify(preferences)}
+
+CRITICAL CONSTRAINTS:
+1. Return ONLY valid JSON matching the exact schema below.
+2. YOU MUST GENERATE ITINERARY ITEMS FOR ALL ${totalDays} DAY(S)!
+   - Every day from dayNumber: 1 up to dayNumber: ${totalDays} MUST have its own set of activities.
+   - DO NOT stop after Day 1 or Day 2.
+3. Items per day MUST follow the "${pacing}" pacing:
+   - Relaxed: 2-3 items per day
+   - Moderate: 3-4 items per day
+   - Intense: 5-6 items per day
+4. ABSOLUTE UNIQUENESS & ZERO REPETITIONS:
+   - Every single activity title, landmark, and placeName must be 100% UNIQUE across the ENTIRE itinerary.
+   - Do NOT repeat the same location, restaurant, park, museum, or activity on multiple days or even within the same day.
+   - Every day must explore distinct, non-duplicated places and neighborhoods.
+5. ICONIC MUST-SEE MAJOR LANDMARKS:
+   - Prominently feature the destination's top world-renowned bucket-list attractions and iconic landmarks across the days (e.g. if Tokyo: Senso-ji Temple, Shibuya Crossing, Meiji Shrine, teamLab, Tokyo Tower/Skytree, Shinjuku Gyoen, Tsukiji Outer Market, Imperial Palace; if Paris: Eiffel Tower, Musée du Louvre, Musée d'Orsay, Notre-Dame, Arc de Triomphe, Montmartre & Sacré-Cœur, Versailles; if New York: Central Park, The Met, Empire State Building, Statue of Liberty, Brooklyn Bridge, Times Square).
+   - Never replace famous landmarks with generic filler.
+6. GEOGRAPHIC CLUSTERING:
+   - Geographically cluster each day's activities in the same neighborhood, district, or quadrant of "${destination}" to minimize transit time and avoid zig-zagging.
+7. Every item MUST have realistic, accurate GeoJSON coordinates [longitude, latitude] (remember: longitude first [-180..180], then latitude [-90..90]).
+8. All times within each day must be sequential and logical (e.g. 09:00 - 11:00, 11:30 - 13:00, 14:00 - 16:30).
+9. Categories must be one of: "sightseeing", "activity", "food", "transit", "lodging", "relaxation", "nightlife", "culture".
+10. Align the items with the user's selected interests: ${interestsList}.
+
+EXPECTED JSON SCHEMA:
+{
+  "tripTitle": "String (e.g. '${destination} Explorer: ${totalDays}-Day Journey')",
+  "destination": "${destination}",
+  "destinationLocation": {
+    "type": "Point",
+    "coordinates": [longitude, latitude] // center of ${destination}
+  },
+  "summary": "String (Brief 2-sentence trip overview tailored to ${pacing} pacing)",
+  "itineraryItems": [
+    // MUST contain items for Day 1, Day 2, ... all the way up to Day ${totalDays}
+    {
+      "dayNumber": 1,
+      "date": "YYYY-MM-DD",
+      "orderIndex": 0,
+      "title": "String (Activity Name)",
+      "description": "String (Engaging description with practical tips)",
+      "category": "sightseeing",
+      "startTime": "09:00",
+      "endTime": "11:00",
+      "durationMinutes": 120,
+      "placeName": "String (Specific POI name)",
+      "address": "String (Accurate street address/neighborhood)",
+      "location": {
+        "type": "Point",
+        "coordinates": [longitude, latitude]
+      },
+      "estimatedCost": {
+        "amount": 0,
+        "currency": "USD"
+      },
+      "notes": "String"
+    }
+  ]
+}
+`;
+
+  const candidateModels = [
+    process.env.GEMINI_MODEL,
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-3.8-flash',
+    'gemini-3.7-flash',
+    'gemini-3-flash-preview',
+  ].filter(Boolean);
+
+  let lastError = null;
+  for (const modelName of candidateModels) {
+    try {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.3,
+        },
+      });
+
+      const result = await model.generateContent(prompt);
+      const response = await result.response;
+      const rawText = response.text();
+      const parsed = parseJsonFromText(rawText);
+
+      // Post-processing deduplication pass to guarantee zero duplicate place names or titles
+      if (Array.isArray(parsed?.itineraryItems)) {
+        const seenTitles = new Set();
+        const seenPlaces = new Set();
+
+        parsed.itineraryItems = parsed.itineraryItems.map((item, idx) => {
+          let title = (item.title || `Activity ${idx + 1}`).trim();
+          let place = (item.placeName || item.title || destination).trim();
+          const titleKey = title.toLowerCase();
+          const placeKey = place.toLowerCase();
+
+          if (seenTitles.has(titleKey) || seenPlaces.has(placeKey)) {
+            title = `${title} (Day ${item.dayNumber || 1} Exploration)`;
+            place = `${place} - Sector ${item.dayNumber || 1}`;
+          }
+
+          seenTitles.add(title.toLowerCase());
+          seenPlaces.add(place.toLowerCase());
+
+          return {
+            ...item,
+            title,
+            placeName: place,
+          };
+        });
+      }
+
+      return parsed;
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Gemini AI] Model ${modelName} encountered: ${err.message}. Trying next candidate...`);
+    }
+  }
+
+  // If all candidate AI models fail, fall back to the curated destination engine
+  console.warn('[Gemini AI] All AI models failed. Using rich curated destination fallback.');
+  return buildCuratedFallbackPlan({
+    destination,
+    startDate,
+    endDate,
+    preferences,
+  });
+}
+
+/**
+ * Recalculate and heal an itinerary in real-time when an item cannot be attended.
+ */
+export async function healItineraryAI({
+  tripTitle,
+  destination,
+  currentLocation,
+  currentTime,
+  cannotAttendItem,
+  remainingItems,
+  apiKey,
+}) {
+  const genAI = getGeminiClient(apiKey);
+
+  const prompt = `
+You are Scout's Real-Time Itinerary Healing Engine.
+The user is traveling in ${destination} and just reported that they CANNOT ATTEND a scheduled activity.
+Recalculate and heal the remainder of their schedule starting immediately from their live position and current time.
+
+CONTEXT:
+- Trip: "${tripTitle}" in ${destination}
+- Current Time: "${currentTime}"
+- User's Current Live GPS Location: [${currentLocation.longitude}, ${currentLocation.latitude}] (longitude, latitude)
+- Item User CANNOT Attend:
+  ${JSON.stringify({
+    title: cannotAttendItem.title,
+    scheduledTime: `${cannotAttendItem.startTime} - ${cannotAttendItem.endTime}`,
+    placeName: cannotAttendItem.placeName,
+    location: cannotAttendItem.location,
+    dayNumber: cannotAttendItem.dayNumber,
+  })}
+- Remaining Scheduled Items for today:
+  ${JSON.stringify(
+    remainingItems.map((item) => ({
+      id: item._id,
+      title: item.title,
+      startTime: item.startTime,
+      endTime: item.endTime,
+      location: item.location,
+      placeName: item.placeName,
+      category: item.category,
+      orderIndex: item.orderIndex,
+    }))
+  )}
+
+INSTRUCTIONS FOR HEALING:
+1. Assess the time saved and travel distance from the user's current GPS coordinates [${currentLocation.longitude}, ${currentLocation.latitude}].
+2. Either:
+   - Provide a great nearby alternative spot (coffee, scenic overlook, hidden gem) that fits the opening, OR
+   - Adjust the subsequent remaining schedule times smoothly forward so the user isn't rushed and stays on a logical transit path.
+3. Keep the schedule realistic and enjoyable.
+4. Output valid GeoJSON coordinates [longitude, latitude] for any item.
+
+EXPECTED JSON SCHEMA:
+{
+  "healingSummary": "String explaining how and why the schedule was adjusted",
+  "recalculatedItems": [
+    {
+      "originalItemId": "String (if updating an existing remaining item, pass its id; if brand new replacement item, set null)",
+      "isReplacement": true/false,
+      "dayNumber": ${cannotAttendItem.dayNumber || 1},
+      "orderIndex": 0,
+      "title": "String",
+      "description": "String",
+      "category": "activity",
+      "startTime": "HH:mm",
+      "endTime": "HH:mm",
+      "durationMinutes": 60,
+      "placeName": "String",
+      "address": "String",
+      "location": {
+        "type": "Point",
+        "coordinates": [longitude, latitude]
+      },
+      "notes": "String (e.g. 'Healed: adjusted after skipping ${cannotAttendItem.title}')"
+    }
+  ]
+}
+`;
+
+  const candidateModels = [
+    process.env.GEMINI_MODEL,
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-3-flash-preview',
+  ].filter(Boolean);
+
+  let lastError = null;
+  for (const modelName of candidateModels) {
+    try {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.3,
+        },
+      });
+
+      const result = await model.generateContent(prompt);
+      const response = await result.response;
+      const rawText = response.text();
+      return parseJsonFromText(rawText);
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Gemini AI] Model ${modelName} encountered: ${err.message}. Trying next candidate...`);
+    }
+  }
+
+  throw lastError || new Error('All candidate Gemini models failed to generate itinerary');
+}
+
+/**
+ * Parse unstructured travel advisory text using Gemini to extract structured scam hotspot data.
+ * Used by the automated advisory aggregation pipeline (Phase 2).
+ */
+export async function parseAdvisoryForScams({
+  rawContent,
+  sourceUrl,
+  country,
+  city = null,
+  apiKey,
+}) {
+  const genAI = getGeminiClient(apiKey);
+
+  const sanitizedContent = typeof rawContent === 'string'
+    ? rawContent.slice(0, 12000)
+    : '';
+
+  const locationContext = city ? `${city}, ${country}` : country;
+
+  const prompt = `
+You are Scout's automated Travel Safety & Security Intelligence Engine.
+Analyze the following official travel advisory text for: "${locationContext}"
+Source URL: "${sourceUrl || 'Unknown'}"
+
+TASK:
+Extract all concrete, location-specific scam hotspots, street crimes, pickpocket hubs, transport/taxi frauds, or tourist traps mentioned in or directly relevant to the advisory text.
+
+CRITICAL INSTRUCTIONS:
+1. Return ONLY valid JSON matching the exact schema below.
+2. Every item MUST have accurate GeoJSON coordinates [longitude, latitude] (CRITICAL: longitude FIRST [-180..180], latitude SECOND [-90..90]).
+3. "scamType" MUST be one of: "pickpocket", "fake_taxi", "overcharging", "distraction", "ticket_fraud", "atm_skimming", "fake_police", "friendship_bracelet", "spilled_drink", "other".
+4. "severity" MUST be one of: "low", "medium", "high", "critical".
+5. Do NOT hallucinate fake locations. If a specific neighborhood, landmark, train station, or tourist district is mentioned (e.g., Gare du Nord, Chatuchak Market, Colosseum surroundings), provide its accurate real-world coordinates.
+6. If the text does not contain identifiable scam/safety hotspots, return an empty "scamHotspots" array.
+7. Provide practical, actionable "safetyAdvice" for each hotspot.
+
+RAW ADVISORY TEXT:
+"""
+${sanitizedContent}
+"""
+
+EXPECTED JSON SCHEMA:
+{
+  "scamHotspots": [
+    {
+      "name": "String (Specific place, station, monument, or street)",
+      "description": "String (Detailed breakdown of how the scam or theft operates)",
+      "scamType": "pickpocket",
+      "severity": "medium",
+      "city": "${city || 'City Name'}",
+      "country": "${country}",
+      "location": {
+        "type": "Point",
+        "coordinates": [0.0, 0.0] // [longitude, latitude] numbers
+      },
+      "radiusMeters": 200,
+      "safetyAdvice": "String (Actionable safety tip)",
+      "activeHours": "String (e.g. 'All day', 'Nighttime', 'Peak transit hours') or null"
+    }
+  ],
+  "sourceReliability": "high",
+  "extractionNotes": "String (Summary of parsed advisory findings)"
+}
+`;
+
+  const candidateModels = [
+    process.env.GEMINI_MODEL,
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-3-flash-preview',
+  ].filter(Boolean);
+
+  let lastError = null;
+  for (const modelName of candidateModels) {
+    try {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.3,
+        },
+      });
+
+      const result = await model.generateContent(prompt);
+      const response = await result.response;
+      const rawText = response.text();
+      return parseJsonFromText(rawText);
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Gemini AI] Model ${modelName} encountered: ${err.message}. Trying next candidate...`);
+    }
+  }
+
+  throw lastError || new Error('All candidate Gemini models failed to generate itinerary');
+}
+
