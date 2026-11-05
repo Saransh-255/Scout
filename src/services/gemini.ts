@@ -9,7 +9,7 @@ import { TravelData } from '@/types/travel';
 
 const CANDIDATE_MODELS = [
   process.env.EXPO_PUBLIC_GEMINI_MODEL,
-  'gemini-flash-lite-latest',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
   'gemini-3.6-flash',
   'gemini-3.5-flash',

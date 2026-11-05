@@ -96,7 +96,6 @@ export async function extractAttractionsWithGemini({
   const candidateModels = [
     'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
-    'gemini-flash-lite-latest',
   ];
 
   let prompt;
