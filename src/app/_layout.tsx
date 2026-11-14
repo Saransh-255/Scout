@@ -10,11 +10,11 @@ type Screen = 'setup' | 'onboarding' | 'index' | string;
 
 function RouteGuard({ children }: { children: React.ReactNode }) {
   const { apiKey, isLoading: isAuthLoading } = useAuth();
-  const { travelData, isLoading: isTravelLoading } = useTravel();
+  const { travelData, savedItinerary, isLoading: isTravelLoading, isItineraryLoading } = useTravel();
   const segments = useSegments();
   const router = useRouter();
 
-  const isBootstrapLoading = isAuthLoading || isTravelLoading;
+  const isBootstrapLoading = isAuthLoading || isTravelLoading || isItineraryLoading;
 
   useEffect(() => {
     if (isBootstrapLoading) return;
@@ -27,7 +27,7 @@ function RouteGuard({ children }: { children: React.ReactNode }) {
       if (current !== 'setup') {
         router.replace('/setup');
       }
-    } else if (!travelData) {
+    } else if (!travelData && !savedItinerary) {
       if (current !== 'onboarding') {
         router.replace('/onboarding');
       }
@@ -36,7 +36,7 @@ function RouteGuard({ children }: { children: React.ReactNode }) {
         router.replace('/');
       }
     }
-  }, [apiKey, travelData, isBootstrapLoading, segments, router]);
+  }, [apiKey, travelData, savedItinerary, isBootstrapLoading, segments, router]);
 
   if (isBootstrapLoading) {
     return (

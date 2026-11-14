@@ -1,3 +1,6 @@
+// Polyfill React Native globals for Node test environment
+(global as any).__DEV__ = true;
+
 import http from 'http';
 import { apiGenerateItinerary, apiHealItinerary } from '@/services/itineraryApi';
 import { calculateNights, formatDisplayDate, toISODateString } from '@/utils/date';
@@ -339,6 +342,129 @@ async function runAll() {
   } finally {
     mockServer.close();
   }
+
+  console.log('\n--- 3. Testing Itinerary Persistence & Storage Operations ---');
+
+  const {
+    saveItineraryData,
+    getItineraryData,
+    deleteItineraryData,
+    saveTravelData,
+    getTravelData,
+    deleteTravelData,
+  } = await import('../src/utils/storage.js');
+
+  await testAsync('saveItineraryData persists trip, items, and healing summary', async () => {
+    const mockTrip = {
+      _id: 'trip_123',
+      title: 'Trip to Tokyo',
+      destination: 'Tokyo, Japan',
+      destinationLocation: { type: 'Point', coordinates: [139.6917, 35.6895] },
+      documentId: 'geo:298184',
+      startDate: '2025-06-01',
+      endDate: '2025-06-03',
+      status: 'active',
+      preferences: { pacing: 'moderate' },
+    };
+
+    const mockItems = [
+      {
+        _id: 'item_1',
+        tripId: 'trip_123',
+        dayNumber: 1,
+        orderIndex: 0,
+        title: 'Sensō-ji Temple',
+        placeName: 'Sensō-ji Temple',
+        category: 'culture',
+        startTime: '09:00',
+        endTime: '11:00',
+        durationMinutes: 120,
+        location: { type: 'Point', coordinates: [139.7967, 35.7148] },
+        status: 'scheduled',
+      },
+      {
+        _id: 'item_2',
+        tripId: 'trip_123',
+        dayNumber: 1,
+        orderIndex: 1,
+        title: 'Tokyo Skytree',
+        placeName: 'Tokyo Skytree',
+        category: 'sightseeing',
+        startTime: '11:30',
+        endTime: '13:30',
+        durationMinutes: 120,
+        location: { type: 'Point', coordinates: [139.8107, 35.71] },
+        status: 'scheduled',
+      },
+    ];
+
+    await saveItineraryData({
+      trip: mockTrip as any,
+      itineraryItems: mockItems as any,
+      healingSummary: 'Initial schedule prepared.',
+    });
+
+    const retrieved = await getItineraryData();
+    assert.ok(retrieved, 'Expected retrieved itinerary to be truthy');
+    assert.strictEqual(retrieved?.trip._id, 'trip_123');
+    assert.strictEqual(retrieved?.trip.destination, 'Tokyo, Japan');
+    assert.strictEqual(retrieved?.trip.documentId, 'geo:298184');
+    assert.strictEqual(retrieved?.itineraryItems.length, 2);
+    assert.strictEqual(retrieved?.itineraryItems[0].title, 'Sensō-ji Temple');
+    assert.strictEqual(retrieved?.healingSummary, 'Initial schedule prepared.');
+    assert.ok(retrieved?.savedAt, 'Expected savedAt timestamp to be populated');
+  });
+
+  await testAsync('saveItineraryData updates existing saved itinerary with healed items', async () => {
+    const existing = await getItineraryData();
+    assert.ok(existing, 'Expected existing itinerary to exist');
+
+    const updatedItems = existing!.itineraryItems.map((item, idx) => {
+      if (idx === 0) {
+        return { ...item, status: 'cannot_attend' as const };
+      }
+      return item;
+    });
+
+    await saveItineraryData({
+      trip: existing!.trip,
+      itineraryItems: updatedItems,
+      healingSummary: 'Sensō-ji replaced due to user absence; schedule healed.',
+    });
+
+    const updated = await getItineraryData();
+    assert.strictEqual(updated?.itineraryItems[0].status, 'cannot_attend');
+    assert.strictEqual(
+      updated?.healingSummary,
+      'Sensō-ji replaced due to user absence; schedule healed.'
+    );
+  });
+
+  await testAsync('deleteItineraryData clears persisted itinerary so trip selection displays on reset', async () => {
+    await deleteItineraryData();
+    const afterDelete = await getItineraryData();
+    assert.strictEqual(afterDelete, null, 'Expected itinerary to be null after deletion');
+  });
+
+  await testAsync('saveTravelData and getTravelData persist destination and dates correctly', async () => {
+    await saveTravelData({
+      destination: 'Paris, France',
+      documentId: 'geo:187147',
+      startDate: '2025-09-10',
+      endDate: '2025-09-15',
+      pacing: 'relaxed',
+    });
+
+    const travel = await getTravelData();
+    assert.ok(travel, 'Expected travel data to be present');
+    assert.strictEqual(travel?.destination, 'Paris, France');
+    assert.strictEqual(travel?.documentId, 'geo:187147');
+    assert.strictEqual(travel?.pacing, 'relaxed');
+
+    await deleteTravelData();
+    const afterDelete = await getTravelData();
+    assert.strictEqual(afterDelete, null, 'Expected travel data to be null after deletion');
+  });
 
   console.log(`\n========================================`);
   console.log(`Results: ${passedTests}/${totalTests} tests passed`);

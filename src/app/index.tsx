@@ -22,20 +22,27 @@ type MainViewTab = 'itinerary' | 'chat';
 
 export default function MainAppScreen() {
   const { apiKey, signOut } = useAuth();
-  const { travelData } = useTravel();
+  const { travelData, savedItinerary } = useTravel();
 
   const [activeTab, setActiveTab] = useState<MainViewTab>('itinerary');
-  const [activeTrip, setActiveTrip] = useState<Trip | null>(null);
-  const [activeDestination, setActiveDestination] = useState<string>(travelData?.destination || '');
+  const [activeTrip, setActiveTrip] = useState<Trip | null>(savedItinerary?.trip || null);
+  const [activeDestination, setActiveDestination] = useState<string>(
+    savedItinerary?.trip?.destination || travelData?.destination || ''
+  );
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputMessage, setInputMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    if (travelData?.destination && !activeDestination) {
+    if (savedItinerary?.trip) {
+      setActiveTrip(savedItinerary.trip);
+      if (savedItinerary.trip.destination) {
+        setActiveDestination(savedItinerary.trip.destination);
+      }
+    } else if (travelData?.destination && !activeDestination) {
       setActiveDestination(travelData.destination);
     }
-  }, [travelData?.destination]);
+  }, [savedItinerary, travelData?.destination]);
 
   const handleSendMessage = async () => {
     if (!inputMessage.trim() || isLoading || !apiKey) return;

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   ScrollView,
   StyleSheet,
+  Text,
   View,
 } from 'react-native';
 import { useAuth, useTravel } from '@/context';
@@ -23,17 +25,40 @@ type ItineraryViewProps = {
 
 export function ItineraryView({ onDestinationChange, onTripChange }: ItineraryViewProps) {
   const { apiKey } = useAuth();
-  const { travelData, saveTravelDetails } = useTravel();
+  const {
+    travelData,
+    savedItinerary,
+    isItineraryLoading,
+    saveActiveItinerary,
+    clearActiveItinerary,
+  } = useTravel();
 
-  const [trip, setTrip] = useState<Trip | null>(null);
-  const [itineraryItems, setItineraryItems] = useState<ItineraryItem[]>([]);
+  const [trip, setTrip] = useState<Trip | null>(savedItinerary?.trip || null);
+  const [itineraryItems, setItineraryItems] = useState<ItineraryItem[]>(
+    savedItinerary?.itineraryItems || []
+  );
   const [isGenerating, setIsGenerating] = useState(false);
   const [healingItemId, setHealingItemId] = useState<string | null>(null);
-  const [healingSummary, setHealingSummary] = useState<string | null>(null);
+  const [healingSummary, setHealingSummary] = useState<string | null>(
+    savedItinerary?.healingSummary || null
+  );
 
-  // Synchronize trip destination if travelData changes
+  // Synchronize with stored itinerary when loaded on startup or updated
   useEffect(() => {
-    if (travelData?.destination && !trip) {
+    if (savedItinerary?.trip) {
+      setTrip(savedItinerary.trip);
+      setItineraryItems(savedItinerary.itineraryItems || []);
+      setHealingSummary(savedItinerary.healingSummary || null);
+      onTripChange?.(savedItinerary.trip);
+      if (savedItinerary.trip.destination) {
+        onDestinationChange?.(savedItinerary.trip.destination);
+      }
+    }
+  }, [savedItinerary]);
+
+  // Synchronize trip destination if travelData changes without active trip
+  useEffect(() => {
+    if (travelData?.destination && !trip && !savedItinerary?.trip) {
       onDestinationChange?.(travelData.destination);
     }
   }, [travelData?.destination]);
@@ -57,23 +82,8 @@ export function ItineraryView({ onDestinationChange, onTripChange }: ItineraryVi
         onDestinationChange?.(response.trip.destination);
       }
 
-      const sDate =
-        payload.planned_trip_dates?.startDate ||
-        payload.startDate ||
-        new Date().toISOString().split('T')[0];
-      const eDate =
-        payload.planned_trip_dates?.endDate ||
-        payload.endDate ||
-        new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-
-      // Persist in TravelContext so all components stay reactive
-      await saveTravelDetails({
-        destination: response.trip?.destination || payload.destination,
-        startDate: sDate,
-        endDate: eDate,
-        pacing: (payload.preferences?.pacing as 'relaxed' | 'moderate' | 'intense') || 'moderate',
-        documentId: response.trip?.documentId || payload.documentId || null,
-      });
+      // Persist active itinerary immediately to storage so it reloads on boot
+      await saveActiveItinerary(response.trip, response.itineraryItems || [], null);
     } catch (err: any) {
       console.error('Error generating itinerary:', err);
       Alert.alert(
@@ -124,10 +134,16 @@ export function ItineraryView({ onDestinationChange, onTripChange }: ItineraryVi
               );
 
               // 4. Update timeline UI with healed schedule
-              setItineraryItems(response.itineraryItems || []);
-              if (response.healingSummary) {
-                setHealingSummary(response.healingSummary);
+              const updatedItems = response.itineraryItems || [];
+              const updatedSummary = response.healingSummary || null;
+
+              setItineraryItems(updatedItems);
+              if (updatedSummary) {
+                setHealingSummary(updatedSummary);
               }
+
+              // 5. Persist the healed itinerary data to storage
+              await saveActiveItinerary(trip, updatedItems, updatedSummary);
             } catch (err: any) {
               console.error('Error healing itinerary:', err);
               Alert.alert(
@@ -151,7 +167,8 @@ export function ItineraryView({ onDestinationChange, onTripChange }: ItineraryVi
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Plan New Trip',
-          onPress: () => {
+          onPress: async () => {
+            await clearActiveItinerary();
             setTrip(null);
             setItineraryItems([]);
             setHealingSummary(null);
@@ -161,6 +178,15 @@ export function ItineraryView({ onDestinationChange, onTripChange }: ItineraryVi
       ]
     );
   };
+
+  if (isItineraryLoading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#2563eb" />
+        <Text style={styles.loadingText}>Loading saved itinerary...</Text>
+      </View>
+    );
+  }
 
   return (
     <ScrollView
@@ -199,5 +225,18 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     padding: 16,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingTop: 80,
+    backgroundColor: '#f8fafc',
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 14,
+    color: '#64748b',
+    fontWeight: '500',
   },
 });
