@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, View } from 'react-native';
 import Markdown from 'react-native-markdown-display';
 import { Message } from '@/types/chat';
 import { botMarkdownStyles, userMarkdownStyles } from './markdownStyles';
@@ -13,6 +13,13 @@ export const MessageBubble = React.memo(function MessageBubble({ message }: Mess
 
   return (
     <View style={[styles.bubble, isUser ? styles.userBubble : styles.botBubble]}>
+      {message.imageUri ? (
+        <Image
+          source={{ uri: message.imageUri }}
+          style={styles.bubbleImage}
+          resizeMode="cover"
+        />
+      ) : null}
       <Markdown style={isUser ? userMarkdownStyles : botMarkdownStyles}>
         {message.content}
       </Markdown>
@@ -26,6 +33,12 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     marginBottom: 12,
     maxWidth: '85%',
+  },
+  bubbleImage: {
+    width: 220,
+    height: 160,
+    borderRadius: 12,
+    marginBottom: 8,
   },
   userBubble: {
     backgroundColor: '#2563eb',

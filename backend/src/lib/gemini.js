@@ -433,6 +433,93 @@ EXPECTED JSON SCHEMA:
     }
   }
 
-  throw lastError || new Error('All candidate Gemini models failed to generate itinerary');
+  throw lastError || new Error('All candidate Gemini models failed to parse advisory findings');
+}
+
+/**
+ * Multimodal image analysis using Gemini with active trip context.
+ */
+export async function analyzeImageAI({
+  base64Image,
+  mimeType = 'image/jpeg',
+  userPrompt = '',
+  tripContext = {},
+  apiKey,
+}) {
+  const genAI = getGeminiClient(apiKey);
+  const cleanBase64 = (base64Image || '').replace(/^data:image\/[a-zA-Z]+;base64,/, '').trim();
+
+  let contextBlock = '';
+  if (tripContext?.destination) {
+    contextBlock += `[ACTIVE TRIP CONTEXT]\n`;
+    contextBlock += `• Destination: ${tripContext.destination}\n`;
+    if (tripContext.startDate && tripContext.endDate) {
+      contextBlock += `• Trip Dates: ${tripContext.startDate} to ${tripContext.endDate}\n`;
+    }
+    if (tripContext.activeDayNumber) {
+      contextBlock += `• Current Schedule: Day ${tripContext.activeDayNumber} of ${tripContext.totalDays || 'trip'}${tripContext.todayDateFormatted ? ` (${tripContext.todayDateFormatted})` : ''}\n`;
+    }
+    if (tripContext.todayActivities && tripContext.todayActivities.length > 0) {
+      contextBlock += `• Today's Planned Itinerary Activities:\n`;
+      tripContext.todayActivities.forEach((act, idx) => {
+        if (typeof act === 'string') {
+          contextBlock += `   ${idx + 1}. ${act}\n`;
+        } else {
+          const timeStr = act.startTime && act.endTime ? ` [${act.startTime} - ${act.endTime}]` : '';
+          const catStr = act.category ? ` (${act.category})` : '';
+          const placeStr = act.placeName ? ` at ${act.placeName}` : '';
+          contextBlock += `   ${idx + 1}. ${act.title}${placeStr}${catStr}${timeStr}\n`;
+        }
+      });
+    }
+    if (tripContext.pacing) {
+      contextBlock += `• Travel Pacing: ${tripContext.pacing}\n`;
+    }
+    contextBlock += `\n`;
+  }
+
+  const query = userPrompt?.trim()
+    ? userPrompt.trim()
+    : 'Identify what is in this picture. Explain what it is, its cultural or practical significance, and how it relates to my current trip and today’s schedule. Include helpful tips, ordering advice, etiquette, or safety guidance if relevant.';
+
+  const fullPrompt = `${contextBlock}[USER QUERY]\n${query}`;
+
+  const systemInstruction = tripContext?.destination
+    ? `You are Scout, an expert AI travel guide. The user is traveling in ${tripContext.destination}. They just snapped a photo during their trip. Analyze the image with depth and precision. Directly connect what you see to their active destination (${tripContext.destination}), their current trip schedule, and today's planned itinerary. Format your response with clear, readable Markdown headings and bullet points.`
+    : `You are Scout, an expert AI travel guide. Analyze this photo taken by the traveler and provide clear, engaging, and actionable insights. Format with readable Markdown.`;
+
+  const candidateModels = [
+    process.env.GEMINI_MODEL,
+    'gemini-3.5-flash-lite',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-flash-latest',
+  ].filter(Boolean);
+
+  let lastError = null;
+  for (const modelName of candidateModels) {
+    try {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        systemInstruction,
+      });
+
+      const imagePart = {
+        inlineData: {
+          data: cleanBase64,
+          mimeType: mimeType || 'image/jpeg',
+        },
+      };
+
+      const result = await model.generateContent([fullPrompt, imagePart]);
+      const response = await result.response;
+      return response.text();
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Gemini Vision] Model ${modelName} encountered: ${err.message}. Trying next candidate...`);
+    }
+  }
+
+  throw lastError || new Error('All candidate Gemini models failed to process image');
 }
 

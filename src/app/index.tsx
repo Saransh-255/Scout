@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -13,10 +13,12 @@ import { ChatHeader } from '@/components/chat/ChatHeader';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { MessageBubble } from '@/components/chat/MessageBubble';
 import { ItineraryView } from '@/components/itinerary/ItineraryView';
+import { ScoutLensModal } from '@/components/lens/ScoutLensModal';
 import { useAuth, useTravel } from '@/context';
 import { sendChatMessage } from '@/services/gemini';
-import { Message } from '@/types/chat';
+import { ActiveTripContext, Message } from '@/types/chat';
 import { Trip } from '@/types/itinerary';
+import { getItineraryDateTracking } from '@/utils/date';
 
 type MainViewTab = 'itinerary' | 'chat';
 
@@ -32,6 +34,58 @@ export default function MainAppScreen() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputMessage, setInputMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isLensModalVisible, setIsLensModalVisible] = useState(false);
+
+  const activeTripContext: ActiveTripContext | null = useMemo(() => {
+    const trip = activeTrip || savedItinerary?.trip;
+    const destination = trip?.destination || activeDestination || travelData?.destination;
+    if (!destination) return null;
+
+    const startDate = trip?.startDate ? String(trip.startDate) : travelData?.startDate;
+    const endDate = trip?.endDate ? String(trip.endDate) : travelData?.endDate;
+    const dateTracking = startDate && endDate ? getItineraryDateTracking(startDate, endDate) : null;
+    const activeDayNumber = dateTracking?.activeDayNumber;
+
+    const todayActivities = (savedItinerary?.itineraryItems || [])
+      .filter((item) => (activeDayNumber ? item.dayNumber === activeDayNumber : true))
+      .map((item) => ({
+        title: item.title,
+        placeName: item.placeName || item.title,
+        startTime: item.startTime,
+        endTime: item.endTime,
+        category: item.category,
+      }))
+      .slice(0, 5);
+
+    return {
+      destination,
+      startDate,
+      endDate,
+      activeDayNumber: activeDayNumber || undefined,
+      todayActivities: todayActivities.length > 0 ? todayActivities : undefined,
+      pacing: trip?.preferences?.pacing || travelData?.pacing,
+      preferences: {
+        interests: trip?.preferences?.interests,
+        travelStyle: trip?.preferences?.travelStyle,
+      },
+    };
+  }, [activeTrip, savedItinerary, activeDestination, travelData]);
+
+  const handleSendToChatFromLens = (photoUri: string, userQuery: string, aiAnalysis: string) => {
+    const userMsg: Message = {
+      role: 'user',
+      content: userQuery || 'What is in this photo?',
+      imageUri: photoUri,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+    const assistantMsg: Message = {
+      role: 'assistant',
+      content: aiAnalysis,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+    setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    setActiveTab('chat');
+  };
 
   useEffect(() => {
     if (savedItinerary?.trip) {
@@ -77,6 +131,7 @@ export default function MainAppScreen() {
         activeStartDate={activeTrip?.startDate ? String(activeTrip.startDate) : travelData?.startDate}
         activeEndDate={activeTrip?.endDate ? String(activeTrip.endDate) : travelData?.endDate}
         onChangeKey={signOut}
+        onPressCamera={() => setIsLensModalVisible(true)}
       />
 
       {/* Mode Switcher Tabs */}
@@ -142,9 +197,18 @@ export default function MainAppScreen() {
             onChangeText={setInputMessage}
             onSend={handleSendMessage}
             isLoading={isLoading}
+            onPressCamera={() => setIsLensModalVisible(true)}
           />
         </KeyboardAvoidingView>
       )}
+
+      {/* Scout Lens Multimodal Camera Modal */}
+      <ScoutLensModal
+        visible={isLensModalVisible}
+        onClose={() => setIsLensModalVisible(false)}
+        tripContext={activeTripContext}
+        onSendToChat={handleSendToChatFromLens}
+      />
     </SafeAreaView>
   );
 }

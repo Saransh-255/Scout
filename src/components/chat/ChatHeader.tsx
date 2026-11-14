@@ -9,6 +9,7 @@ export type ChatHeaderProps = {
   activeStartDate?: string | null;
   activeEndDate?: string | null;
   onChangeKey: () => void;
+  onPressCamera?: () => void;
 };
 
 export function ChatHeader({
@@ -17,6 +18,7 @@ export function ChatHeader({
   activeStartDate,
   activeEndDate,
   onChangeKey,
+  onPressCamera,
 }: ChatHeaderProps) {
   const destination = (activeDestination || travelData?.destination || '').trim();
   const startDate = activeStartDate || travelData?.startDate;
@@ -69,13 +71,26 @@ export function ChatHeader({
         )}
       </View>
 
-      <TouchableOpacity
-        style={styles.changeKeyBtn}
-        onPress={onChangeKey}
-        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-      >
-        <Text style={styles.changeKeyText}>Change Key</Text>
-      </TouchableOpacity>
+      <View style={styles.actionsRow}>
+        {onPressCamera && (
+          <TouchableOpacity
+            style={styles.lensHeaderBtn}
+            onPress={onPressCamera}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Text style={styles.lensHeaderIcon}>📷</Text>
+            <Text style={styles.lensHeaderText}>Lens</Text>
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          style={styles.changeKeyBtn}
+          onPress={onChangeKey}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Text style={styles.changeKeyText}>Change Key</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
@@ -90,6 +105,30 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#f1f5f9',
     backgroundColor: '#ffffff',
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  lensHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#eff6ff',
+    borderWidth: 1.5,
+    borderColor: '#3b82f6',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    gap: 4,
+  },
+  lensHeaderIcon: {
+    fontSize: 13,
+  },
+  lensHeaderText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1d4ed8',
   },
   titleCol: {
     flex: 1,

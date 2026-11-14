@@ -1,4 +1,4 @@
-import { Message } from '@/types/chat';
+import { ActiveTripContext, Message } from '@/types/chat';
 import {
   GenerateItineraryPayload,
   HealItineraryPayload,
@@ -51,6 +51,122 @@ function parseJsonFromText(rawText: string): any {
     }
     throw new Error('Failed to parse valid JSON from AI response');
   }
+}
+
+/**
+ * Builds a contextual prompt for Gemini Vision incorporating active trip data.
+ */
+export function buildTripContextPrompt(
+  userQuery = '',
+  tripContext?: ActiveTripContext | null
+): string {
+  let contextBlock = '';
+
+  if (tripContext?.destination) {
+    contextBlock += `[ACTIVE TRIP CONTEXT]\n`;
+    contextBlock += `• Destination: ${tripContext.destination}\n`;
+    if (tripContext.startDate && tripContext.endDate) {
+      contextBlock += `• Trip Dates: ${tripContext.startDate} to ${tripContext.endDate}\n`;
+    }
+    if (tripContext.activeDayNumber) {
+      contextBlock += `• Current Schedule: Day ${tripContext.activeDayNumber} of ${tripContext.totalDays || 'trip'}${tripContext.todayDateFormatted ? ` (${tripContext.todayDateFormatted})` : ''}\n`;
+    }
+    if (tripContext.todayActivities && tripContext.todayActivities.length > 0) {
+      contextBlock += `• Today's Planned Itinerary Activities:\n`;
+      tripContext.todayActivities.forEach((act, idx) => {
+        if (typeof act === 'string') {
+          contextBlock += `   ${idx + 1}. ${act}\n`;
+        } else {
+          const timeStr = act.startTime && act.endTime ? ` [${act.startTime} - ${act.endTime}]` : '';
+          const catStr = act.category ? ` (${act.category})` : '';
+          const placeStr = act.placeName ? ` at ${act.placeName}` : '';
+          contextBlock += `   ${idx + 1}. ${act.title}${placeStr}${catStr}${timeStr}\n`;
+        }
+      });
+    }
+    if (tripContext.pacing) {
+      contextBlock += `• Travel Pacing: ${tripContext.pacing}\n`;
+    }
+    if (tripContext.preferences?.interests && tripContext.preferences.interests.length > 0) {
+      contextBlock += `• Traveler Interests: ${tripContext.preferences.interests.join(', ')}\n`;
+    }
+    contextBlock += `\n`;
+  }
+
+  const query = userQuery?.trim()
+    ? userQuery.trim()
+    : 'Identify what is in this picture. Explain what it is, its cultural or practical significance, and how it relates to my current trip and today’s schedule. Include helpful tips, ordering advice, etiquette, or safety guidance if relevant.';
+
+  return `${contextBlock}[USER QUERY]\n${query}`;
+}
+
+/**
+ * Multimodal Gemini Vision processing with full active trip context.
+ */
+export async function analyzeImageWithGemini(
+  apiKey: string | undefined,
+  base64Image: string,
+  mimeType = 'image/jpeg',
+  userPrompt = '',
+  tripContext?: ActiveTripContext | null
+): Promise<string> {
+  const resolvedKey = getResolvedKey(apiKey);
+  const promptText = buildTripContextPrompt(userPrompt, tripContext);
+  const cleanBase64 = base64Image.replace(/^data:image\/[a-zA-Z]+;base64,/, '').trim();
+
+  const systemText = tripContext?.destination
+    ? `You are Scout, an expert AI travel guide. The user is traveling in ${tripContext.destination}. They just snapped a photo during their trip. Analyze the image with depth and precision. Directly connect what you see to their active destination (${tripContext.destination}), their current trip schedule, and today's planned itinerary. Format your response with clear, readable Markdown headings and bullet points.`
+    : `You are Scout, an expert AI travel guide. Analyze this photo taken by the traveler and provide clear, engaging, and actionable insights. Format with readable Markdown.`;
+
+  const payload: Record<string, any> = {
+    systemInstruction: {
+      role: 'system',
+      parts: [{ text: systemText }],
+    },
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            inlineData: {
+              mimeType: mimeType || 'image/jpeg',
+              data: cleanBase64,
+            },
+          },
+          {
+            text: promptText,
+          },
+        ],
+      },
+    ],
+  };
+
+  let lastError: any = null;
+  for (const model of CANDIDATE_MODELS) {
+    try {
+      const endpoint = `${API_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(resolvedKey)}`;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error?.message || `HTTP ${response.status}`);
+      }
+
+      const candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (candidateText) {
+        return candidateText;
+      }
+    } catch (err: any) {
+      lastError = err;
+      console.warn(`[Scout Vision] Model ${model} encountered: ${err.message}. Trying next candidate...`);
+    }
+  }
+
+  throw lastError || new Error('Failed to analyze image with Gemini');
 }
 
 export async function sendChatMessage(

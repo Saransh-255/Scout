@@ -15,6 +15,7 @@ type ChatInputProps = {
   onSend: () => void;
   isLoading: boolean;
   placeholder?: string;
+  onPressCamera?: () => void;
 };
 
 export function ChatInput({
@@ -23,11 +24,25 @@ export function ChatInput({
   onSend,
   isLoading,
   placeholder = 'Ask Scout anything...',
+  onPressCamera,
 }: ChatInputProps) {
   const isSendDisabled = !value.trim() || isLoading;
 
   return (
     <View style={styles.inputContainer}>
+      {onPressCamera && (
+        <TouchableOpacity
+          style={styles.cameraButton}
+          onPress={onPressCamera}
+          disabled={isLoading}
+          accessibilityRole="button"
+          accessibilityLabel="Take picture with Scout Lens"
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Text style={styles.cameraIcon}>📷</Text>
+        </TouchableOpacity>
+      )}
+
       <TextInput
         style={styles.chatInput}
         placeholder={placeholder}
@@ -64,6 +79,20 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
     paddingBottom: Platform.OS === 'ios' ? 24 : 12,
     alignItems: 'center',
+  },
+  cameraButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#eff6ff',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 8,
+    borderWidth: 1.5,
+    borderColor: '#bfdbfe',
+  },
+  cameraIcon: {
+    fontSize: 20,
   },
   chatInput: {
     flex: 1,

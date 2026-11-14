@@ -3,6 +3,7 @@
 
 import http from 'http';
 import { apiGenerateItinerary, apiHealItinerary } from '@/services/itineraryApi';
+import { buildTripContextPrompt } from '@/services/gemini';
 import { calculateNights, formatDisplayDate, toISODateString } from '@/utils/date';
 
 const assert = {
@@ -562,6 +563,36 @@ async function runAll() {
     // If day is future:
     const dayFutureStatus = getItemScheduleTiming('09:00', '11:00', false, false, true, fakeNow);
     assert.strictEqual(dayFutureStatus, 'upcoming');
+  });
+
+  console.log(`\n--- 5. Testing Multimodal Scout Lens & Trip Context Prompt Builder ---`);
+
+  test('buildTripContextPrompt includes destination, active day, and itinerary schedule', () => {
+    const prompt = buildTripContextPrompt('What kind of ramen is this?', {
+      destination: 'Tokyo, Japan',
+      startDate: '2026-11-10',
+      endDate: '2026-11-15',
+      activeDayNumber: 3,
+      todayActivities: [
+        '[09:00 - 11:30] Senso-ji Temple: Historic Buddhist temple',
+        '[12:00 - 13:30] Nakamise-dori: Local snacks and street food',
+      ],
+      pacing: 'moderate',
+    });
+
+    assert.ok(prompt.includes('Tokyo, Japan'), 'Should contain destination');
+    assert.ok(prompt.includes('Day 3'), 'Should contain active day number');
+    assert.ok(prompt.includes('Senso-ji Temple'), 'Should contain today itinerary activities');
+    assert.ok(prompt.includes('What kind of ramen is this?'), 'Should include user query');
+  });
+
+  test('buildTripContextPrompt falls back to default prompt when user query is empty', () => {
+    const prompt = buildTripContextPrompt('', {
+      destination: 'Paris, France',
+    });
+
+    assert.ok(prompt.includes('Paris, France'), 'Should contain destination');
+    assert.ok(prompt.includes('Identify what is in this picture'), 'Should use default vision prompt');
   });
 
   console.log(`\n========================================`);

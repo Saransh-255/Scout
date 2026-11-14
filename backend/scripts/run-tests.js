@@ -7,6 +7,7 @@ import attractionsHandler from '../api/destinations/attractions.js';
 import healthHandler from '../api/health.js';
 import generateHandler from '../api/itinerary/generate.js';
 import healHandler from '../api/itinerary/heal.js';
+import visionHandler from '../api/vision/analyze.js';
 import { fetchAdvisoryContent } from '../src/lib/advisoryFetcher.js';
 import { ADVISORY_SOURCES, getSourcesForCountry } from '../src/lib/advisorySources.js';
 import { parseAdvisoryForScams, parseJsonFromText } from '../src/lib/gemini.js';
@@ -689,6 +690,32 @@ await testAsync('attractionsHandler returns structured attractions with gemini-3
   const first = res.data.attractions[0];
   assert.ok(first.title, 'Expected attraction title');
   assert.ok(first.category, 'Expected attraction category');
+});
+
+console.log(`\n--- 9. Testing Multimodal Vision Endpoint (Scout Lens) ---`);
+
+await testAsync('visionHandler handles OPTIONS with 200 and CORS headers', async () => {
+  const req = { method: 'OPTIONS' };
+  const res = createMockRes();
+  await visionHandler(req, res);
+  assert.strictEqual(res.statusCode, 200);
+});
+
+await testAsync('visionHandler rejects unsupported methods (e.g. GET) with 405', async () => {
+  const req = { method: 'GET' };
+  const res = createMockRes();
+  await visionHandler(req, res);
+  assert.strictEqual(res.statusCode, 405);
+  assert.strictEqual(res.data.success, false);
+});
+
+await testAsync('visionHandler returns 400 when base64Image is missing', async () => {
+  const req = { method: 'POST', body: {} };
+  const res = createMockRes();
+  await visionHandler(req, res);
+  assert.strictEqual(res.statusCode, 400);
+  assert.strictEqual(res.data.success, false);
+  assert.ok(res.data.error.includes('base64Image is required'));
 });
 
 console.log(`\n========================================`);
