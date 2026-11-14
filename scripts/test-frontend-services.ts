@@ -135,6 +135,8 @@ async function runAll() {
               destinationLocation: { type: 'Point', coordinates: [139.6917, 35.6895] },
               startDate: payload.planned_trip_dates?.startDate,
               endDate: payload.planned_trip_dates?.endDate,
+              arrivalTime: payload.arrivalTime || '14:00',
+              departureTime: payload.departureTime || '11:00',
               status: 'planning',
               preferences: payload.preferences,
             },
@@ -339,6 +341,23 @@ async function runAll() {
 
       assert.strictEqual(res.success, true);
       assert.strictEqual(res.trip.documentId, 'geo:298564');
+    });
+
+    await testAsync('apiGenerateItinerary preserves arrivalTime and departureTime for accurate scheduling', async () => {
+      const res = await apiGenerateItinerary(
+        {
+          destination: 'Barcelona, Spain',
+          planned_trip_dates: { startDate: '2025-09-10', endDate: '2025-09-14' },
+          arrivalTime: '16:30',
+          departureTime: '10:00',
+          preferences: { pacing: 'moderate' },
+        },
+        mockServerUrl
+      );
+
+      assert.strictEqual(res.success, true);
+      assert.strictEqual(res.trip.arrivalTime, '16:30');
+      assert.strictEqual(res.trip.departureTime, '10:00');
     });
   } finally {
     mockServer.close();

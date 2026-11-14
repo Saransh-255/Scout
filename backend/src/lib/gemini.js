@@ -50,6 +50,8 @@ export async function generateItineraryAI({
   destination,
   startDate,
   endDate,
+  arrivalTime = '14:00',
+  departureTime = '11:00',
   preferences = {},
   tripAdvisorAttractions = [],
   documentId = null,
@@ -104,11 +106,25 @@ ${documentId ? `TripAdvisor Destination ID: ${documentId}` : ''}
 ${attractionsBlock}
 Dates: ${startDate} to ${endDate}
 Total Trip Duration: Exactly ${totalDays} day(s) (Day 1 through Day ${totalDays})
+Arrival Time on Day 1: ${arrivalTime}
+Departure Hour on Day ${totalDays} (Final Day): ${departureTime}
 Pacing: "${pacing}" -> ${pacingGuidance}
 User Interests: ${interestsList}
 Additional Preferences: ${JSON.stringify(preferences)}
 
-CRITICAL CONSTRAINTS:
+CRITICAL TIMING & SCHEDULING CONSTRAINTS:
+1. DAY 1 ARRIVAL TIMING:
+   - The user arrives in ${destination} at ${arrivalTime} on Day 1.
+   - DO NOT schedule any activity before ${arrivalTime} on Day 1.
+   - The first activity on Day 1 must start AFTER ${arrivalTime} (allowing buffer for transit, check-in, and luggage drop).
+   - If arrival is in the afternoon or evening, only schedule late afternoon / evening activities (e.g. check-in, dinner, neighborhood stroll).
+2. DAY ${totalDays} (FINAL DAY) DEPARTURE TIMING:
+   - The user departs from ${destination} at ${departureTime} on Day ${totalDays}.
+   - DO NOT schedule any activity that starts at or extends past ${departureTime} on Day ${totalDays}.
+   - All activities on Day ${totalDays} MUST conclude with sufficient buffer before ${departureTime} (allowing time for hotel check-out and transit to airport/train station).
+   - If departure is in the morning, schedule only a brief morning breakfast or direct transit.
+
+CRITICAL ITINERARY CONSTRAINTS:
 1. Return ONLY valid JSON matching the exact schema below.
 2. YOU MUST GENERATE ITINERARY ITEMS FOR ALL ${totalDays} DAY(S)!
    - Every day from dayNumber: 1 up to dayNumber: ${totalDays} MUST have its own set of activities.
@@ -194,6 +210,70 @@ EXPECTED JSON SCHEMA:
       if (Array.isArray(parsed?.itineraryItems)) {
         const seenTitles = new Set();
         const seenPlaces = new Set();
+
+        function timeStrToMinutes(t) {
+          if (!t) return 0;
+          const cleaned = String(t).trim().toLowerCase();
+          const isPM = cleaned.includes('pm');
+          const isAM = cleaned.includes('am');
+          const timeOnly = cleaned.replace(/am|pm/g, '').trim();
+          const parts = timeOnly.split(':');
+          let hours = parseInt(parts[0], 10) || 0;
+          const minutes = parseInt(parts[1], 10) || 0;
+          if (isPM && hours < 12) hours += 12;
+          if (isAM && hours === 12) hours = 0;
+          return hours * 60 + minutes;
+        }
+
+        const arrivalMins = timeStrToMinutes(arrivalTime);
+        const departureMins = timeStrToMinutes(departureTime);
+
+        // Filter out Day 1 activities that are scheduled before arrival
+        // and final day activities that start or extend past departure
+        parsed.itineraryItems = parsed.itineraryItems.filter((item) => {
+          const itemDay = Number(item.dayNumber) || 1;
+          const startMins = timeStrToMinutes(item.startTime);
+          const endMins = timeStrToMinutes(item.endTime);
+
+          if (itemDay === 1 && arrivalMins > 0) {
+            // Drop activities concluding before arrival or starting well before arrival
+            if (endMins <= arrivalMins || startMins < arrivalMins - 15) {
+              return false;
+            }
+          }
+
+          if (itemDay === totalDays && departureMins > 0) {
+            // Drop activities starting at or after departure
+            if (startMins >= departureMins || endMins > departureMins + 15) {
+              return false;
+            }
+          }
+
+          return true;
+        });
+
+        // If Day 1 had all items dropped due to late arrival, add a welcome evening activity
+        const day1Items = parsed.itineraryItems.filter((i) => Number(i.dayNumber) === 1);
+        if (day1Items.length === 0) {
+          const startH = Math.min(21, Math.max(18, Math.floor(arrivalMins / 60) + 1));
+          const startStr = `${String(startH).padStart(2, '0')}:00`;
+          const endStr = `${String(Math.min(23, startH + 2)).padStart(2, '0')}:00`;
+          parsed.itineraryItems.unshift({
+            dayNumber: 1,
+            date: startDate,
+            orderIndex: 0,
+            title: `Welcome Dinner & Evening Arrival in ${destination}`,
+            placeName: `${destination} City Center`,
+            address: destination,
+            category: 'food',
+            startTime: startStr,
+            endTime: endStr,
+            durationMinutes: 120,
+            description: `Check into accommodations after arriving at ${arrivalTime}, unwind, and enjoy a local welcome dinner.`,
+            estimatedCost: { amount: 35, currency: 'USD' },
+            location: parsed.destinationLocation || { type: 'Point', coordinates: [0, 0] },
+          });
+        }
 
         parsed.itineraryItems = parsed.itineraryItems.map((item, idx) => {
           let title = (item.title || `Activity ${idx + 1}`).trim();

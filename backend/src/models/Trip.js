@@ -45,6 +45,16 @@ const TripSchema = new mongoose.Schema(
       type: Date,
       required: [true, 'Trip end date is required'],
     },
+    arrivalTime: {
+      type: String, // e.g. "14:00"
+      trim: true,
+      default: null,
+    },
+    departureTime: {
+      type: String, // e.g. "11:00"
+      trim: true,
+      default: null,
+    },
     status: {
       type: String,
       enum: ['planning', 'active', 'completed', 'cancelled'],

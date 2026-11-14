@@ -99,6 +99,8 @@ export function TravelProvider({ children }: { children: React.ReactNode }) {
         documentId: trip.documentId || travelData?.documentId || null,
         startDate: String(trip.startDate),
         endDate: String(trip.endDate),
+        arrivalTime: trip.arrivalTime || travelData?.arrivalTime || '14:00',
+        departureTime: trip.departureTime || travelData?.departureTime || '11:00',
         pacing:
           (trip.preferences?.pacing as 'relaxed' | 'moderate' | 'intense') ||
           travelData?.pacing ||

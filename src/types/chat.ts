@@ -12,6 +12,8 @@ export type ActiveTripContext = {
   destination: string;
   startDate?: string;
   endDate?: string;
+  arrivalTime?: string;
+  departureTime?: string;
   activeDayNumber?: number;
   totalDays?: number;
   todayDateFormatted?: string;

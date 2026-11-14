@@ -26,8 +26,18 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { destination, planned_trip_dates, startDate, endDate, preferences, userId, apiKey, documentId } =
-      req.body || {};
+    const {
+      destination,
+      planned_trip_dates,
+      startDate,
+      endDate,
+      arrivalTime,
+      departureTime,
+      preferences,
+      userId,
+      apiKey,
+      documentId,
+    } = req.body || {};
 
     if (!destination || typeof destination !== 'string') {
       return res.status(400).json({
@@ -71,6 +81,8 @@ export default async function handler(req, res) {
       destination: destination.trim(),
       startDate: tripStart,
       endDate: tripEnd,
+      arrivalTime: arrivalTime || '14:00',
+      departureTime: departureTime || '11:00',
       preferences: preferences || {},
       tripAdvisorAttractions,
       documentId,
@@ -96,6 +108,8 @@ export default async function handler(req, res) {
       },
       startDate: new Date(tripStart),
       endDate: new Date(tripEnd),
+      arrivalTime: arrivalTime || '14:00',
+      departureTime: departureTime || '11:00',
       status: 'planning',
       preferences: preferences || {},
       aiSummary: aiResult.summary || '',

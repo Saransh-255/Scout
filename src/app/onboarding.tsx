@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BrandHeader } from '@/components/common/BrandHeader';
 import { DatePickerCard } from '@/components/onboarding/DatePickerCard';
+import { FlightTimesCard } from '@/components/itinerary/FlightTimesCard';
 import { useTravel } from '@/context';
 import { fetchTripAdvisorTypeAhead, TripAdvisorGeoItem } from '@/services/tripadvisorApi';
 import { toISODateString } from '@/utils/date';
@@ -33,6 +34,8 @@ export default function OnboardingScreen() {
 
   const [startDate, setStartDate] = useState<Date>(TODAY);
   const [endDate, setEndDate] = useState<Date>(TOMORROW);
+  const [arrivalTime, setArrivalTime] = useState<string>('14:00');
+  const [departureTime, setDepartureTime] = useState<string>('11:00');
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,6 +96,8 @@ export default function OnboardingScreen() {
         documentId: documentId || null,
         startDate: toISODateString(startDate),
         endDate: toISODateString(endDate),
+        arrivalTime: arrivalTime.trim() || '14:00',
+        departureTime: departureTime.trim() || '11:00',
       });
       router.replace('/');
     } catch {
@@ -207,6 +212,15 @@ export default function OnboardingScreen() {
             endDate={endDate}
             onStartDateChange={setStartDate}
             onEndDateChange={setEndDate}
+          />
+
+          {/* Flight & Transit Times */}
+          <FlightTimesCard
+            arrivalTime={arrivalTime}
+            departureTime={departureTime}
+            onChangeArrivalTime={setArrivalTime}
+            onChangeDepartureTime={setDepartureTime}
+            disabled={isSaving}
           />
 
           {error ? <Text style={styles.errorText}>{error}</Text> : null}

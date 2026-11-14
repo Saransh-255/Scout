@@ -173,10 +173,14 @@ test('Trip model instantiates and validates with destinationLocation Point', () 
     destinationLocation: { type: 'Point', coordinates: [135.7681, 35.0116] },
     startDate: new Date('2025-06-01'),
     endDate: new Date('2025-06-05'),
+    arrivalTime: '15:30',
+    departureTime: '11:00',
     status: 'planning',
   });
   const err = trip.validateSync();
   assert.strictEqual(err, undefined);
+  assert.strictEqual(trip.arrivalTime, '15:30');
+  assert.strictEqual(trip.departureTime, '11:00');
 });
 
 test('Trip indexes define 2dsphere on destinationLocation', () => {

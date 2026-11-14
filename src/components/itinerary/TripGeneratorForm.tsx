@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { DatePickerCard } from '@/components/onboarding/DatePickerCard';
+import { FlightTimesCard } from '@/components/itinerary/FlightTimesCard';
 import { fetchTripAdvisorTypeAhead, TripAdvisorGeoItem } from '@/services/tripadvisorApi';
 import { GenerateItineraryPayload } from '@/types/itinerary';
 import { toISODateString } from '@/utils/date';
@@ -18,6 +19,8 @@ type TripGeneratorFormProps = {
   initialDocumentId?: string;
   initialStartDate?: string;
   initialEndDate?: string;
+  initialArrivalTime?: string;
+  initialDepartureTime?: string;
   onDestinationChange?: (destination: string) => void;
   onGenerate: (payload: GenerateItineraryPayload) => void;
   isLoading: boolean;
@@ -28,6 +31,8 @@ export function TripGeneratorForm({
   initialDocumentId = '',
   initialStartDate,
   initialEndDate,
+  initialArrivalTime,
+  initialDepartureTime,
   onDestinationChange,
   onGenerate,
   isLoading,
@@ -45,6 +50,9 @@ export function TripGeneratorForm({
       ? new Date(initialEndDate)
       : new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
   );
+
+  const [arrivalTime, setArrivalTime] = useState<string>(initialArrivalTime || '14:00');
+  const [departureTime, setDepartureTime] = useState<string>(initialDepartureTime || '11:00');
 
   const [pacing, setPacing] = useState<'relaxed' | 'moderate' | 'intense'>('moderate');
   const [selectedInterests, setSelectedInterests] = useState<string[]>([
@@ -118,6 +126,10 @@ export function TripGeneratorForm({
         startDate: toISODateString(startDate),
         endDate: toISODateString(endDate),
       },
+      startDate: toISODateString(startDate),
+      endDate: toISODateString(endDate),
+      arrivalTime: arrivalTime.trim() || '14:00',
+      departureTime: departureTime.trim() || '11:00',
       preferences: {
         pacing,
         interests: selectedInterests,
@@ -221,6 +233,15 @@ export function TripGeneratorForm({
         endDate={endDate}
         onStartDateChange={setStartDate}
         onEndDateChange={setEndDate}
+      />
+
+      {/* Flight & Arrival/Departure Times */}
+      <FlightTimesCard
+        arrivalTime={arrivalTime}
+        departureTime={departureTime}
+        onChangeArrivalTime={setArrivalTime}
+        onChangeDepartureTime={setDepartureTime}
+        disabled={isLoading}
       />
 
       {/* Pacing Preferences */}

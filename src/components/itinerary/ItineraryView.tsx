@@ -224,6 +224,8 @@ export function ItineraryView({ onDestinationChange, onTripChange }: ItineraryVi
           initialDocumentId={travelData?.documentId || undefined}
           initialStartDate={travelData?.startDate}
           initialEndDate={travelData?.endDate}
+          initialArrivalTime={travelData?.arrivalTime || '14:00'}
+          initialDepartureTime={travelData?.departureTime || '11:00'}
           onDestinationChange={onDestinationChange}
           onGenerate={handleGenerate}
           isLoading={isGenerating}

@@ -60,6 +60,8 @@ export type Trip = {
   documentId?: string | null;
   startDate: string;
   endDate: string;
+  arrivalTime?: string | null;
+  departureTime?: string | null;
   status: 'planning' | 'active' | 'completed' | 'cancelled';
   preferences?: {
     travelStyle?: string;
@@ -79,6 +81,8 @@ export type GenerateItineraryPayload = {
   };
   startDate?: string;
   endDate?: string;
+  arrivalTime?: string;
+  departureTime?: string;
   preferences?: {
     travelStyle?: string;
     pacing?: string;

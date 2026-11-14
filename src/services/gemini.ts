@@ -6,6 +6,7 @@ import {
   Trip,
 } from '@/types/itinerary';
 import { TravelData } from '@/types/travel';
+import { parseTimeToMinutes } from '@/utils/date';
 
 const CANDIDATE_MODELS = [
   process.env.EXPO_PUBLIC_GEMINI_MODEL,
@@ -86,6 +87,12 @@ export function buildTripContextPrompt(
     }
     if (tripContext.pacing) {
       contextBlock += `• Travel Pacing: ${tripContext.pacing}\n`;
+    }
+    if (tripContext.arrivalTime) {
+      contextBlock += `• Day 1 Arrival Time: ${tripContext.arrivalTime}\n`;
+    }
+    if (tripContext.departureTime) {
+      contextBlock += `• Final Day Departure Time: ${tripContext.departureTime}\n`;
     }
     if (tripContext.preferences?.interests && tripContext.preferences.interests.length > 0) {
       contextBlock += `• Traveler Interests: ${tripContext.preferences.interests.join(', ')}\n`;
@@ -243,13 +250,29 @@ export async function generateItineraryWithGemini(
   const diffDays = Math.max(1, Math.ceil(Math.abs(end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
   const pacing = payload.preferences?.pacing || 'moderate';
   const interests = payload.preferences?.interests?.join(', ') || 'Iconic landmarks, local food, culture, exploration';
+  const arrivalTime = payload.arrivalTime || '14:00';
+  const departureTime = payload.departureTime || '11:00';
 
   const prompt = `
 You are an expert travel itinerary planner. Generate a highly realistic, customized, chronological ${diffDays}-day ${pacing} itinerary for "${destination}".
 Document ID (TripAdvisor reference): "${payload.documentId || 'unspecified'}".
 Travel Dates: ${startDate} to ${endDate} (${diffDays} days).
+Arrival Time on Day 1: ${arrivalTime}
+Departure Hour on Day ${diffDays} (Final Day): ${departureTime}
 Pacing: ${pacing} (${pacing === 'relaxed' ? '2-3 activities/day' : pacing === 'intense' ? '4-5 activities/day' : '3-4 activities/day'}).
 Interests: ${interests}.
+
+CRITICAL FLIGHT / TRANSIT TIMING CONSTRAINTS:
+1. DAY 1 ARRIVAL TIMING:
+   - Traveler arrives in ${destination} at ${arrivalTime} on Day 1.
+   - DO NOT schedule any activity before ${arrivalTime} on Day 1.
+   - The first activity on Day 1 must start AFTER ${arrivalTime} (allowing for transit from arrival hub and hotel check-in / luggage drop).
+   - If arrival is late afternoon or evening, schedule only evening dinner or neighborhood walk.
+2. DAY ${diffDays} (FINAL DAY) DEPARTURE TIMING:
+   - Traveler departs from ${destination} at ${departureTime} on Day ${diffDays}.
+   - DO NOT schedule any activity that starts at or extends past ${departureTime} on Day ${diffDays}.
+   - All activities on Day ${diffDays} MUST finish with buffer before ${departureTime} for checkout and transit.
+   - If departure is in the morning, schedule only a brief morning breakfast or direct transit.
 
 CRITICAL REQUIREMENTS:
 1. Every activity must be a REAL, SPECIFIC, VERIFIABLE place or establishment in ${destination} (not generic placeholders).
@@ -331,6 +354,8 @@ Return ONLY a valid JSON object matching this schema:
         documentId: payload.documentId || null,
         startDate,
         endDate,
+        arrivalTime,
+        departureTime,
         status: 'planning',
         preferences: {
           pacing,
@@ -340,10 +365,55 @@ Return ONLY a valid JSON object matching this schema:
       };
 
       const rawItems = Array.isArray(parsed?.itineraryItems) ? parsed.itineraryItems : [];
+
+      const arrivalMins = parseTimeToMinutes(arrivalTime);
+      const departureMins = parseTimeToMinutes(departureTime);
+
+      // Filter activities based on Day 1 arrival and Final Day departure
+      const filteredRawItems = rawItems.filter((item: any) => {
+        const dayNum = Number(item.dayNumber) || 1;
+        const startM = parseTimeToMinutes(item.startTime);
+        const endM = parseTimeToMinutes(item.endTime);
+
+        if (dayNum === 1 && arrivalMins > 0) {
+          if (endM <= arrivalMins || startM < arrivalMins - 15) {
+            return false;
+          }
+        }
+        if (dayNum === diffDays && departureMins > 0) {
+          if (startM >= departureMins || endM > departureMins + 15) {
+            return false;
+          }
+        }
+        return true;
+      });
+
+      // Ensure Day 1 has at least one activity even if late arrival
+      const hasDay1 = filteredRawItems.some((i: any) => Number(i.dayNumber) === 1);
+      if (!hasDay1) {
+        const startH = Math.min(21, Math.max(18, Math.floor(arrivalMins / 60) + 1));
+        const startStr = `${String(startH).padStart(2, '0')}:00`;
+        const endStr = `${String(Math.min(23, startH + 2)).padStart(2, '0')}:00`;
+        filteredRawItems.unshift({
+          dayNumber: 1,
+          orderIndex: 0,
+          title: `Welcome Dinner & Evening Arrival in ${destination}`,
+          placeName: `${destination} City Center`,
+          address: destination,
+          category: 'food',
+          startTime: startStr,
+          endTime: endStr,
+          durationMinutes: 120,
+          description: `Arrive in ${destination} at ${arrivalTime}, check in, and enjoy a local dinner.`,
+          cost: 35,
+          location: { type: 'Point', coordinates: cityCoords },
+        });
+      }
+
       const seenTitles = new Set<string>();
       const seenPlaces = new Set<string>();
 
-      const items: ItineraryItem[] = rawItems.map((item: any, idx: number) => {
+      const items: ItineraryItem[] = filteredRawItems.map((item: any, idx: number) => {
         let title = (item.title || `Activity ${idx + 1}`).trim();
         let place = (item.placeName || item.title || destination).trim();
 

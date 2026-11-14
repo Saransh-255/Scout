@@ -61,6 +61,8 @@ export default function MainAppScreen() {
       destination,
       startDate,
       endDate,
+      arrivalTime: trip?.arrivalTime || travelData?.arrivalTime,
+      departureTime: trip?.departureTime || travelData?.departureTime,
       activeDayNumber: activeDayNumber || undefined,
       todayActivities: todayActivities.length > 0 ? todayActivities : undefined,
       pacing: trip?.preferences?.pacing || travelData?.pacing,
