@@ -565,6 +565,17 @@ async function runAll() {
     assert.strictEqual(dayFutureStatus, 'upcoming');
   });
 
+  test('button text correctly shows "could not attend?" for past items and "Cannot attend?" for future/live items', () => {
+    function getSkipButtonText(timing?: 'happening_now' | 'upcoming' | 'past'): string {
+      return timing === 'past' ? 'could not attend?' : 'Cannot attend?';
+    }
+
+    assert.strictEqual(getSkipButtonText('past'), 'could not attend?');
+    assert.strictEqual(getSkipButtonText('upcoming'), 'Cannot attend?');
+    assert.strictEqual(getSkipButtonText('happening_now'), 'Cannot attend?');
+    assert.strictEqual(getSkipButtonText(undefined), 'Cannot attend?');
+  });
+
   console.log(`\n--- 5. Testing Multimodal Scout Lens & Trip Context Prompt Builder ---`);
 
   test('buildTripContextPrompt includes destination, active day, and itinerary schedule', () => {

@@ -151,7 +151,9 @@ export const ItineraryItemCard = React.memo(function ItineraryItemCard({
                 <Text style={styles.healingActionText}>Recalculating...</Text>
               </View>
             ) : (
-              <Text style={styles.skipButtonText}>Cannot attend?</Text>
+              <Text style={styles.skipButtonText}>
+                {scheduleTiming === 'past' ? 'could not attend?' : 'Cannot attend?'}
+              </Text>
             )}
           </TouchableOpacity>
         )}

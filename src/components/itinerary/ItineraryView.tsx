@@ -14,6 +14,7 @@ import {
   ItineraryItem,
   Trip,
 } from '@/types/itinerary';
+import { getItineraryDateTracking, parseTimeToMinutes } from '@/utils/date';
 import { getCurrentCoordinates } from '@/utils/location';
 import { ItineraryTimeline } from './ItineraryTimeline';
 import { TripGeneratorForm } from './TripGeneratorForm';
@@ -98,9 +99,32 @@ export function ItineraryView({ onDestinationChange, onTripChange }: ItineraryVi
   const handleCannotAttend = async (item: ItineraryItem) => {
     if (!trip) return;
 
+    const isPastScheduled = (() => {
+      const start = trip.startDate || travelData?.startDate;
+      const end = trip.endDate || travelData?.endDate;
+      if (start && end) {
+        const tracking = getItineraryDateTracking(start, end);
+        if (tracking.isPast) return true;
+        if (tracking.isTripActive && tracking.activeDayNumber) {
+          if (item.dayNumber < tracking.activeDayNumber) return true;
+          if (item.dayNumber === tracking.activeDayNumber && item.endTime) {
+            const now = new Date();
+            const nowMins = now.getHours() * 60 + now.getMinutes();
+            return parseTimeToMinutes(item.endTime) < nowMins;
+          }
+        }
+      }
+      return false;
+    })();
+
+    const alertTitle = isPastScheduled ? 'Could Not Attend Activity' : 'Cannot Attend Activity';
+    const alertMessage = isPastScheduled
+      ? `Did you miss "${item.title}"? Scout will recalculate your remaining schedule in real time from your live location.`
+      : `Are you sure you cannot attend "${item.title}"? Scout will recalculate your schedule in real time from your live location.`;
+
     Alert.alert(
-      'Cannot Attend Activity',
-      `Are you sure you cannot attend "${item.title}"? Scout will recalculate your schedule in real time from your live location.`,
+      alertTitle,
+      alertMessage,
       [
         { text: 'Cancel', style: 'cancel' },
         {
