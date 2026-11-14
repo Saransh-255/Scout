@@ -4,7 +4,9 @@
 import http from 'http';
 import { apiGenerateItinerary, apiHealItinerary } from '@/services/itineraryApi';
 import {
-  OFFICIAL_COUNTRY_ADVISORIES,
+  buildAdvisoryUrl,
+  formatCountrySlug,
+  resolveCountryOfVisit,
   findAdvisoryForDestination,
   fetchCountryAdvisory,
 } from '@/services/advisoryApi';
@@ -184,11 +186,9 @@ async function runAll() {
               success: true,
               matched: true,
               destination,
-              rank: match.rank,
               advisory: {
                 country: match.country,
-                rank: match.rank,
-                advisoryUrl: match.advisory_url,
+                advisoryUrl: match.advisoryUrl || match.advisory_url,
                 advisoryLevel: 2,
                 levelDescription: 'Level 2: Exercise Increased Caution',
                 badgeColor: 'amber',
@@ -405,29 +405,60 @@ async function runAll() {
       assert.strictEqual(res.trip.departureTime, '10:00');
     });
 
-    test('OFFICIAL_COUNTRY_ADVISORIES metadata list contains all 30 official countries', () => {
-      assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES.length, 30);
-      assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES[0].country, 'France');
-      assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES[0].rank, 1);
-      assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES[29].country, 'Malaysia');
-      assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES[29].rank, 30);
+    test('buildAdvisoryUrl constructs dynamic URL with country of visit replacing country', () => {
+      assert.strictEqual(
+        buildAdvisoryUrl('France'),
+        'https://travel.state.gov/en/international-travel/travel-advisories/france.html'
+      );
+      assert.strictEqual(
+        buildAdvisoryUrl('Japan'),
+        'https://travel.state.gov/en/international-travel/travel-advisories/japan.html'
+      );
+      assert.strictEqual(
+        buildAdvisoryUrl('United States'),
+        'https://travel.state.gov/en/international-travel/travel-advisories/united-states.html'
+      );
+      assert.strictEqual(
+        buildAdvisoryUrl('Australia'),
+        'https://travel.state.gov/en/international-travel/travel-advisories/australia.html'
+      );
     });
 
     test('findAdvisoryForDestination correctly resolves countries, cities, and aliases', () => {
       const franceMatch = findAdvisoryForDestination('Paris, France');
       assert.ok(franceMatch);
       assert.strictEqual(franceMatch.country, 'France');
+      assert.strictEqual(
+        franceMatch.advisoryUrl,
+        'https://travel.state.gov/en/international-travel/travel-advisories/france.html'
+      );
 
       const japanMatch = findAdvisoryForDestination('Tokyo');
       assert.ok(japanMatch);
       assert.strictEqual(japanMatch.country, 'Japan');
+      assert.strictEqual(
+        japanMatch.advisoryUrl,
+        'https://travel.state.gov/en/international-travel/travel-advisories/japan.html'
+      );
 
       const spainMatch = findAdvisoryForDestination('Barcelona, Spain');
       assert.ok(spainMatch);
       assert.strictEqual(spainMatch.country, 'Spain');
+      assert.strictEqual(
+        spainMatch.advisoryUrl,
+        'https://travel.state.gov/en/international-travel/travel-advisories/spain.html'
+      );
 
-      const unknownMatch = findAdvisoryForDestination('NonExistentLand');
-      assert.strictEqual(unknownMatch, null);
+      const australiaMatch = findAdvisoryForDestination('Sydney, Australia');
+      assert.ok(australiaMatch);
+      assert.strictEqual(australiaMatch.country, 'Australia');
+      assert.strictEqual(
+        australiaMatch.advisoryUrl,
+        'https://travel.state.gov/en/international-travel/travel-advisories/australia.html'
+      );
+
+      const emptyMatch = findAdvisoryForDestination('');
+      assert.strictEqual(emptyMatch, null);
     });
 
     await testAsync('fetchCountryAdvisory retrieves advisory from backend for valid destinations', async () => {
@@ -439,8 +470,8 @@ async function runAll() {
       assert.ok(advisory.advisoryUrl.includes('france.html'));
     });
 
-    await testAsync('fetchCountryAdvisory returns null for destinations outside the 30 countries', async () => {
-      const advisory = await fetchCountryAdvisory('Narnia City', undefined, mockServerUrl);
+    await testAsync('fetchCountryAdvisory returns null for empty or invalid destinations', async () => {
+      const advisory = await fetchCountryAdvisory('', undefined, mockServerUrl);
       assert.strictEqual(advisory, null);
     });
   } finally {

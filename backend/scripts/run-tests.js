@@ -12,7 +12,9 @@ import visionHandler from '../api/vision/analyze.js';
 import { fetchAdvisoryContent } from '../src/lib/advisoryFetcher.js';
 import { ADVISORY_SOURCES, getSourcesForCountry } from '../src/lib/advisorySources.js';
 import {
-  OFFICIAL_COUNTRY_ADVISORIES,
+  buildAdvisoryUrl,
+  formatCountrySlug,
+  resolveCountryOfVisit,
   findAdvisoryForDestination,
   fetchAdvisoryHtml,
   getCountryTravelAdvisory,
@@ -729,56 +731,116 @@ await testAsync('visionHandler returns 400 when base64Image is missing', async (
   assert.ok(res.data.error.includes('base64Image is required'));
 });
 
-console.log(`\n--- 10. Testing Official Travel Advisories (State Department & Gemini 3.5 Flash-Lite) ---`);
+console.log(`\n--- 10. Testing Official Travel Advisories (Dynamic URL & Gemini 3.5 Flash-Lite) ---`);
 
-test('OFFICIAL_COUNTRY_ADVISORIES contains all 30 official destinations with valid URLs', () => {
-  assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES.length, 30);
-  for (const item of OFFICIAL_COUNTRY_ADVISORIES) {
-    assert.ok(typeof item.rank === 'number' && item.rank >= 1 && item.rank <= 30);
-    assert.ok(typeof item.country === 'string' && item.country.length > 0);
-    assert.ok(item.advisory_url.startsWith('https://travel.state.gov/en/international-travel/travel-advisories/'));
-    assert.ok(item.advisory_url.endsWith('.html'));
-  }
+test('buildAdvisoryUrl constructs dynamic URL with country of visit replacing country', () => {
+  const franceUrl = buildAdvisoryUrl('France');
+  assert.strictEqual(
+    franceUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/france.html'
+  );
+
+  const japanUrl = buildAdvisoryUrl('Japan');
+  assert.strictEqual(
+    japanUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/japan.html'
+  );
+
+  const usaUrl = buildAdvisoryUrl('United States');
+  assert.strictEqual(
+    usaUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/united-states.html'
+  );
+
+  const australiaUrl = buildAdvisoryUrl('Australia');
+  assert.strictEqual(
+    australiaUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/australia.html'
+  );
+
+  const brazilUrl = buildAdvisoryUrl('Brazil');
+  assert.strictEqual(
+    brazilUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/brazil.html'
+  );
 });
 
-test('findAdvisoryForDestination accurately matches exact country names', () => {
+test('formatCountrySlug handles spaces, accents, and aliases', () => {
+  assert.strictEqual(formatCountrySlug('United States'), 'united-states');
+  assert.strictEqual(formatCountrySlug('United Kingdom'), 'united-kingdom');
+  assert.strictEqual(formatCountrySlug('Türkiye'), 'turkey');
+  assert.strictEqual(formatCountrySlug('Czech Republic'), 'czech-republic');
+  assert.strictEqual(formatCountrySlug('South Korea'), 'south-korea');
+  assert.strictEqual(formatCountrySlug('New Zealand'), 'new-zealand');
+});
+
+test('resolveCountryOfVisit and findAdvisoryForDestination resolve direct country names', () => {
   const france = findAdvisoryForDestination('France');
   assert.ok(france);
   assert.strictEqual(france.country, 'France');
-  assert.strictEqual(france.rank, 1);
+  assert.strictEqual(
+    france.advisoryUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/france.html'
+  );
 
   const japan = findAdvisoryForDestination('Japan');
   assert.ok(japan);
   assert.strictEqual(japan.country, 'Japan');
-  assert.strictEqual(japan.rank, 9);
+  assert.strictEqual(
+    japan.advisoryUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/japan.html'
+  );
 
   const mexico = findAdvisoryForDestination('Mexico');
   assert.ok(mexico);
   assert.strictEqual(mexico.country, 'Mexico');
-  assert.strictEqual(mexico.rank, 6);
+  assert.strictEqual(
+    mexico.advisoryUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/mexico.html'
+  );
 });
 
-test('findAdvisoryForDestination matches cities and common aliases', () => {
+test('findAdvisoryForDestination dynamically matches cities and common aliases', () => {
   const paris = findAdvisoryForDestination('Paris');
   assert.ok(paris);
   assert.strictEqual(paris.country, 'France');
+  assert.strictEqual(
+    paris.advisoryUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/france.html'
+  );
 
   const tokyo = findAdvisoryForDestination('Tokyo, Japan');
   assert.ok(tokyo);
   assert.strictEqual(tokyo.country, 'Japan');
+  assert.strictEqual(
+    tokyo.advisoryUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/japan.html'
+  );
 
   const london = findAdvisoryForDestination('London, UK');
   assert.ok(london);
   assert.strictEqual(london.country, 'United Kingdom');
+  assert.strictEqual(
+    london.advisoryUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/united-kingdom.html'
+  );
+
+  const sydney = findAdvisoryForDestination('Sydney, Australia');
+  assert.ok(sydney);
+  assert.strictEqual(sydney.country, 'Australia');
+  assert.strictEqual(
+    sydney.advisoryUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/australia.html'
+  );
 
   const cancun = findAdvisoryForDestination('Cancun');
   assert.ok(cancun);
   assert.strictEqual(cancun.country, 'Mexico');
 });
 
-test('findAdvisoryForDestination returns null for unknown destinations and invalid inputs', () => {
-  assert.strictEqual(findAdvisoryForDestination('Atlantis Underwater'), null);
+test('findAdvisoryForDestination returns null for invalid and empty inputs', () => {
   assert.strictEqual(findAdvisoryForDestination(''), null);
+  assert.strictEqual(findAdvisoryForDestination('   '), null);
   assert.strictEqual(findAdvisoryForDestination(null), null);
   assert.strictEqual(findAdvisoryForDestination(undefined), null);
 });
@@ -803,7 +865,6 @@ test('Trip model supports travelAdvisory subdocument validation', () => {
     endDate: new Date('2025-06-05'),
     travelAdvisory: {
       country: 'France',
-      rank: 1,
       advisoryUrl: 'https://travel.state.gov/en/international-travel/travel-advisories/france.html',
       advisoryLevel: 2,
       levelDescription: 'Level 2: Exercise Increased Caution',
@@ -846,22 +907,15 @@ await testAsync('advisoryHandler returns 400 when destination query param is mis
   assert.strictEqual(res.data.success, false);
 });
 
-await testAsync('advisoryHandler returns matched: false for unknown destinations', async () => {
-  const req = { method: 'GET', query: { destination: 'Atlantis Kingdom' } };
-  const res = createMockRes();
-  await advisoryHandler(req, res);
-  assert.strictEqual(res.statusCode, 200);
-  assert.strictEqual(res.data.success, true);
-  assert.strictEqual(res.data.matched, false);
-  assert.strictEqual(res.data.advisory, null);
-});
-
 await testAsync('getCountryTravelAdvisory coordinator returns structured advisory for matched country', async () => {
   const result = await getCountryTravelAdvisory({ destination: 'France' });
   assert.strictEqual(result.matched, true);
-  assert.strictEqual(result.rank, 1);
   assert.ok(result.advisory);
   assert.strictEqual(result.advisory.country, 'France');
+  assert.strictEqual(
+    result.advisory.advisoryUrl,
+    'https://travel.state.gov/en/international-travel/travel-advisories/france.html'
+  );
   assert.ok(result.advisory.advisoryLevel >= 1 && result.advisory.advisoryLevel <= 4);
   assert.ok(result.advisory.levelDescription);
   assert.ok(result.advisory.badgeColor);

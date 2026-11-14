@@ -237,8 +237,8 @@ export function TripGeneratorForm({
         <View style={styles.advisoryNotice}>
           <Text style={styles.advisoryNoticeIcon}>🛡️</Text>
           <Text style={styles.advisoryNoticeText}>
-            Official U.S. State Dept Travel Advisory available for{' '}
-            <Text style={styles.advisoryNoticeCountry}>{matchedAdvisory.country}</Text> (Rank #{matchedAdvisory.rank}). Will be retrieved and highlighted in your itinerary.
+            Official U.S. State Dept Travel Advisory for{' '}
+            <Text style={styles.advisoryNoticeCountry}>{matchedAdvisory.country}</Text> will be retrieved and highlighted in your itinerary.
           </Text>
         </View>
       ) : null}

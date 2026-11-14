@@ -1,43 +1,8 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
-/**
- * 30 Top Destinations with Official US State Department Travel Advisory URLs
- */
-export const OFFICIAL_COUNTRY_ADVISORIES = [
-  {"rank":1,"country":"France","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/france.html"},
-  {"rank":2,"country":"Spain","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/spain.html"},
-  {"rank":3,"country":"United States","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/united-states.html"},
-  {"rank":4,"country":"Türkiye","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/turkey.html"},
-  {"rank":5,"country":"Italy","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/italy.html"},
-  {"rank":6,"country":"Mexico","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/mexico.html"},
-  {"rank":7,"country":"United Kingdom","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/united-kingdom.html"},
-  {"rank":8,"country":"Germany","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/germany.html"},
-  {"rank":9,"country":"Japan","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/japan.html"},
-  {"rank":10,"country":"Saudi Arabia","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/saudi-arabia.html"},
-  {"rank":11,"country":"Portugal","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/portugal.html"},
-  {"rank":12,"country":"Greece","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/greece.html"},
-  {"rank":13,"country":"Austria","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/austria.html"},
-  {"rank":14,"country":"Poland","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/poland.html"},
-  {"rank":15,"country":"Canada","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/canada.html"},
-  {"rank":16,"country":"Egypt","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/egypt.html"},
-  {"rank":17,"country":"South Korea","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/south-korea.html"},
-  {"rank":18,"country":"Netherlands","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/netherlands.html"},
-  {"rank":19,"country":"Croatia","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/croatia.html"},
-  {"rank":20,"country":"Denmark","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/denmark.html"},
-  {"rank":21,"country":"Indonesia","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/indonesia.html"},
-  {"rank":22,"country":"Romania","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/romania.html"},
-  {"rank":23,"country":"Czechia","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/czech-republic.html"},
-  {"rank":24,"country":"Hungary","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/hungary.html"},
-  {"rank":25,"country":"Singapore","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/singapore.html"},
-  {"rank":26,"country":"Albania","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/albania.html"},
-  {"rank":27,"country":"United Arab Emirates","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/united-arab-emirates.html"},
-  {"rank":28,"country":"Ireland","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/ireland.html"},
-  {"rank":29,"country":"Morocco","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/morocco.html"},
-  {"rank":30,"country":"Malaysia","advisory_url":"https://travel.state.gov/en/international-travel/travel-advisories/malaysia.html"}
-];
-
-// Well-known destination city / alias mapping to countries
-const CITY_COUNTRY_MAP = {
+// Mapping of major world destination cities and common aliases to their sovereign countries
+export const CITY_COUNTRY_MAP = {
+  // Western Europe
   'paris': 'France',
   'nice': 'France',
   'lyon': 'France',
@@ -47,10 +12,7 @@ const CITY_COUNTRY_MAP = {
   'barcelona': 'Spain',
   'seville': 'Spain',
   'valencia': 'Spain',
-  'tokyo': 'Japan',
-  'kyoto': 'Japan',
-  'osaka': 'Japan',
-  'sapporo': 'Japan',
+  'ibiza': 'Spain',
   'rome': 'Italy',
   'florence': 'Italy',
   'venice': 'Italy',
@@ -63,104 +25,287 @@ const CITY_COUNTRY_MAP = {
   'great britain': 'United Kingdom',
   'england': 'United Kingdom',
   'scotland': 'United Kingdom',
-  'new york': 'United States',
-  'san francisco': 'United States',
-  'los angeles': 'United States',
-  'miami': 'United States',
-  'usa': 'United States',
-  'america': 'United States',
-  'istanbul': 'Türkiye',
-  'antalya': 'Türkiye',
-  'cappadocia': 'Türkiye',
-  'ankara': 'Türkiye',
-  'turkey': 'Türkiye',
-  'mexico city': 'Mexico',
-  'cancun': 'Mexico',
-  'guadalajara': 'Mexico',
+  'wales': 'United Kingdom',
   'berlin': 'Germany',
   'munich': 'Germany',
   'frankfurt': 'Germany',
-  'riyadh': 'Saudi Arabia',
-  'jeddah': 'Saudi Arabia',
+  'hamburg': 'Germany',
   'lisbon': 'Portugal',
   'porto': 'Portugal',
   'athens': 'Greece',
   'santorini': 'Greece',
   'mykonos': 'Greece',
+  'crete': 'Greece',
   'vienna': 'Austria',
   'salzburg': 'Austria',
-  'warsaw': 'Poland',
-  'krakow': 'Poland',
-  'toronto': 'Canada',
-  'vancouver': 'Canada',
-  'montreal': 'Canada',
-  'cairo': 'Egypt',
-  'alexandria': 'Egypt',
-  'seoul': 'South Korea',
-  'busan': 'South Korea',
-  'korea': 'South Korea',
   'amsterdam': 'Netherlands',
   'rotterdam': 'Netherlands',
-  'zagreb': 'Croatia',
-  'dubrovnik': 'Croatia',
-  'split': 'Croatia',
+  'the hague': 'Netherlands',
+  'brussels': 'Belgium',
+  'bruges': 'Belgium',
+  'zurich': 'Switzerland',
+  'geneva': 'Switzerland',
+  'dublin': 'Ireland',
   'copenhagen': 'Denmark',
-  'bali': 'Indonesia',
-  'jakarta': 'Indonesia',
-  'bucharest': 'Romania',
+  'stockholm': 'Sweden',
+  'oslo': 'Norway',
+  'helsinki': 'Finland',
+  'reykjavik': 'Iceland',
+
+  // Eastern & Central Europe
+  'warsaw': 'Poland',
+  'krakow': 'Poland',
   'prague': 'Czechia',
   'czech republic': 'Czechia',
   'budapest': 'Hungary',
-  'singapore': 'Singapore',
+  'zagreb': 'Croatia',
+  'dubrovnik': 'Croatia',
+  'split': 'Croatia',
+  'bucharest': 'Romania',
   'tirana': 'Albania',
+
+  // North America
+  'new york': 'United States',
+  'new york city': 'United States',
+  'san francisco': 'United States',
+  'los angeles': 'United States',
+  'miami': 'United States',
+  'chicago': 'United States',
+  'las vegas': 'United States',
+  'seattle': 'United States',
+  'orlando': 'United States',
+  'usa': 'United States',
+  'us': 'United States',
+  'america': 'United States',
+  'toronto': 'Canada',
+  'vancouver': 'Canada',
+  'montreal': 'Canada',
+  'quebec': 'Canada',
+  'mexico city': 'Mexico',
+  'cancun': 'Mexico',
+  'guadalajara': 'Mexico',
+  'playa del carmen': 'Mexico',
+  'tulum': 'Mexico',
+  'cabo': 'Mexico',
+
+  // Asia & Pacific
+  'tokyo': 'Japan',
+  'kyoto': 'Japan',
+  'osaka': 'Japan',
+  'sapporo': 'Japan',
+  'seoul': 'South Korea',
+  'busan': 'South Korea',
+  'korea': 'South Korea',
+  'singapore': 'Singapore',
+  'bali': 'Indonesia',
+  'jakarta': 'Indonesia',
+  'bangkok': 'Thailand',
+  'phuket': 'Thailand',
+  'chiang mai': 'Thailand',
+  'hanoi': 'Vietnam',
+  'ho chi minh city': 'Vietnam',
+  'da nang': 'Vietnam',
+  'kuala lumpur': 'Malaysia',
+  'penang': 'Malaysia',
+  'sydney': 'Australia',
+  'melbourne': 'Australia',
+  'brisbane': 'Australia',
+  'auckland': 'New Zealand',
+  'queenstown': 'New Zealand',
+  'delhi': 'India',
+  'mumbai': 'India',
+  'beijing': 'China',
+  'shanghai': 'China',
+  'hong kong': 'Hong Kong',
+
+  // Middle East & Africa
+  'istanbul': 'Türkiye',
+  'antalya': 'Türkiye',
+  'cappadocia': 'Türkiye',
+  'ankara': 'Türkiye',
+  'turkey': 'Türkiye',
   'dubai': 'United Arab Emirates',
   'abu dhabi': 'United Arab Emirates',
   'uae': 'United Arab Emirates',
-  'dublin': 'Ireland',
+  'riyadh': 'Saudi Arabia',
+  'jeddah': 'Saudi Arabia',
+  'cairo': 'Egypt',
+  'alexandria': 'Egypt',
+  'giza': 'Egypt',
   'marrakech': 'Morocco',
   'casablanca': 'Morocco',
   'rabat': 'Morocco',
-  'kuala lumpur': 'Malaysia',
-  'penang': 'Malaysia',
+  'cape town': 'South Africa',
+  'johannesburg': 'South Africa',
+  'nairobi': 'Kenya',
+
+  // South & Central America
+  'rio de janeiro': 'Brazil',
+  'sao paulo': 'Brazil',
+  'buenos aires': 'Argentina',
+  'lima': 'Peru',
+  'cusco': 'Peru',
+  'bogota': 'Colombia',
+  'medellin': 'Colombia',
+  'santiago': 'Chile',
+  'san jose': 'Costa Rica',
+};
+
+// Common country alias normalization
+const COUNTRY_ALIASES = {
+  'uk': 'United Kingdom',
+  'great britain': 'United Kingdom',
+  'england': 'United Kingdom',
+  'scotland': 'United Kingdom',
+  'wales': 'United Kingdom',
+  'usa': 'United States',
+  'us': 'United States',
+  'america': 'United States',
+  'uae': 'United Arab Emirates',
+  'korea': 'South Korea',
+  'turkey': 'Türkiye',
+  'czech republic': 'Czechia',
 };
 
 /**
- * Matches a user destination string (e.g. "Paris, France", "Tokyo", "London, UK")
- * against the 30 countries with official travel advisories.
+ * Normalizes a country name into a URL slug formatted for travel.state.gov
  */
-export function findAdvisoryForDestination(destination) {
+export function formatCountrySlug(country) {
+  if (!country || typeof country !== 'string') return '';
+  const clean = country
+    .toLowerCase()
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  const slug = clean
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-');
+
+  const slugAliases = {
+    'turkiye': 'turkey',
+    'czechia': 'czech-republic',
+    'uae': 'united-arab-emirates',
+    'uk': 'united-kingdom',
+    'usa': 'united-states',
+  };
+
+  return slugAliases[slug] || slug;
+}
+
+/**
+ * Constructs the official travel advisory URL:
+ * "https://travel.state.gov/en/international-travel/travel-advisories/country.html"
+ * where "country" is replaced by the country of visit slug.
+ */
+export function buildAdvisoryUrl(country) {
+  if (!country || typeof country !== 'string') return null;
+  const slug = formatCountrySlug(country);
+  if (!slug) return null;
+  return `https://travel.state.gov/en/international-travel/travel-advisories/${slug}.html`;
+}
+
+function capitalizeWords(str) {
+  if (!str) return '';
+  return str
+    .split(/[\s-]+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+}
+
+/**
+ * Resolves the country of visit from a user destination string (e.g. "Paris, France", "Tokyo", "London, UK", "France").
+ */
+export function resolveCountryOfVisit(destination) {
   if (!destination || typeof destination !== 'string') return null;
 
-  const normalized = destination.toLowerCase().trim();
+  const raw = destination.trim();
+  if (!raw) return null;
 
-  // 1. Direct match on country name
-  for (const item of OFFICIAL_COUNTRY_ADVISORIES) {
-    const cName = item.country.toLowerCase();
-    // e.g. "France", "France, Europe", "Paris, France"
-    if (
-      normalized === cName ||
-      normalized.includes(cName) ||
-      new RegExp(`\\b${cName}\\b`, 'i').test(normalized)
-    ) {
-      return item;
+  const lower = raw.toLowerCase();
+
+  // 1. Direct city or alias mapping (exact match)
+  if (CITY_COUNTRY_MAP[lower]) {
+    const country = CITY_COUNTRY_MAP[lower];
+    return {
+      country,
+      countrySlug: formatCountrySlug(country),
+      advisoryUrl: buildAdvisoryUrl(country),
+    };
+  }
+
+  // 2. Direct country alias check
+  if (COUNTRY_ALIASES[lower]) {
+    const country = COUNTRY_ALIASES[lower];
+    return {
+      country,
+      countrySlug: formatCountrySlug(country),
+      advisoryUrl: buildAdvisoryUrl(country),
+    };
+  }
+
+  // 3. Comma-separated destination, e.g. "Paris, France" or "Tokyo, Japan" or "Miami, USA"
+  if (raw.includes(',')) {
+    const parts = raw.split(',').map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      const lastPart = parts[parts.length - 1];
+      const lastLower = lastPart.toLowerCase();
+      const resolvedCountry =
+        COUNTRY_ALIASES[lastLower] ||
+        CITY_COUNTRY_MAP[lastLower] ||
+        capitalizeWords(lastPart);
+
+      return {
+        country: resolvedCountry,
+        countrySlug: formatCountrySlug(resolvedCountry),
+        advisoryUrl: buildAdvisoryUrl(resolvedCountry),
+      };
     }
   }
 
-  // 2. City or alias matching
-  for (const [key, countryName] of Object.entries(CITY_COUNTRY_MAP)) {
-    if (
-      normalized === key ||
-      normalized.includes(key) ||
-      new RegExp(`\\b${key}\\b`, 'i').test(normalized)
-    ) {
-      const found = OFFICIAL_COUNTRY_ADVISORIES.find(
-        (c) => c.country.toLowerCase() === countryName.toLowerCase()
-      );
-      if (found) return found;
+  // 4. Word boundary check across known cities
+  for (const [cityKey, countryName] of Object.entries(CITY_COUNTRY_MAP)) {
+    const regex = new RegExp(`\\b${cityKey}\\b`, 'i');
+    if (regex.test(lower)) {
+      return {
+        country: countryName,
+        countrySlug: formatCountrySlug(countryName),
+        advisoryUrl: buildAdvisoryUrl(countryName),
+      };
     }
+  }
+
+  // 5. Default: Treat the destination itself as the sovereign country of visit
+  const cleanDestination = raw.replace(/[^\w\s-]/g, '').trim();
+  if (cleanDestination.length >= 2) {
+    const country = capitalizeWords(cleanDestination);
+    return {
+      country,
+      countrySlug: formatCountrySlug(country),
+      advisoryUrl: buildAdvisoryUrl(country),
+    };
   }
 
   return null;
+}
+
+/**
+ * Finds the official travel advisory details for a destination.
+ * Uses the dynamic URL pattern:
+ * "https://travel.state.gov/en/international-travel/travel-advisories/country.html"
+ * where "country" is replaced by the country of visit.
+ */
+export function findAdvisoryForDestination(destination) {
+  const resolved = resolveCountryOfVisit(destination);
+  if (!resolved || !resolved.advisoryUrl) return null;
+
+  return {
+    country: resolved.country,
+    countrySlug: resolved.countrySlug,
+    advisory_url: resolved.advisoryUrl,
+    advisoryUrl: resolved.advisoryUrl,
+  };
 }
 
 /**
@@ -257,7 +402,7 @@ export async function extractAdvisoryWithGemini({
   ];
 
   let prompt;
-  if (!isChallenge && html && html.length > 200) {
+  if (!isChallenge && html && html.length > 200 && !html.includes('404 Not Found')) {
     const sanitizedHtml = html
       .replace(/<script[\s\S]*?<\/script>/gi, '')
       .replace(/<style[\s\S]*?<\/style>/gi, '')
@@ -293,10 +438,10 @@ Return ONLY a valid JSON object matching this schema:
 }
 `;
   } else {
-    // When Cloudflare or 403 occurs, use Gemini 3.5 Flash-Lite's deep knowledge of official US State Department advisories
+    // When Cloudflare challenge or 403 occurs, use Gemini 3.5 Flash-Lite's deep knowledge of official US State Department advisories
     prompt = `
 You are an expert government travel safety and intelligence analyst with comprehensive knowledge of official US Department of State Travel Advisories.
-Advisory Country: "${country}"
+Advisory Country of Visit: "${country}"
 Official Advisory URL: "${advisoryUrl}"
 
 TASK:
@@ -304,17 +449,17 @@ Provide the official US Department of State Travel Advisory details for "${count
 Extract:
 1. Current official Advisory Level (1: Exercise Normal Precautions, 2: Exercise Increased Caution, 3: Reconsider Travel, 4: Do Not Travel)
 2. Exact level description string
-3. Executive summary of why this level is assigned (e.g. terrorism, crime, civil unrest, or normal safety)
-4. Specific alert areas or regional cautions (e.g. border areas, specific states/districts)
+3. Executive summary of why this level is assigned (e.g. terrorism, crime, health, or normal safety)
+4. Specific alert areas or regional cautions (e.g. border areas, specific states/districts, or empty if none)
 5. 3-4 key practical precautions travelers should take
 
 Return ONLY a valid JSON object matching this schema:
 {
   "country": "${country}",
   "advisoryUrl": "${advisoryUrl}",
-  "advisoryLevel": 2, // integer 1, 2, 3, or 4
-  "levelDescription": "Level 2: Exercise Increased Caution",
-  "badgeColor": "amber", // "green" for level 1, "amber" for level 2, "orange" for level 3, "red" for level 4
+  "advisoryLevel": 1, // integer 1, 2, 3, or 4
+  "levelDescription": "Level 1: Exercise Normal Precautions",
+  "badgeColor": "green", // "green" for level 1, "amber" for level 2, "orange" for level 3, "red" for level 4
   "summary": "String (Clear 2-sentence summary of the official advisory and why it was issued)",
   "alertAreas": [
     "String (Specific regions, border zones, or city neighborhoods with elevated risk)"
@@ -372,12 +517,13 @@ Return ONLY a valid JSON object matching this schema:
 
 /**
  * Main coordinator function:
- * Resolves destination to one of the 30 advisory countries, fetches advisory HTML,
- * and extracts structured advisory data using Gemini 3.5 Flash-Lite.
+ * Resolves destination to the country of visit, constructs the dynamic URL
+ * "https://travel.state.gov/en/international-travel/travel-advisories/country.html",
+ * fetches the advisory HTML, and extracts structured advisory data using Gemini 3.5 Flash-Lite.
  */
 export async function getCountryTravelAdvisory({ destination, apiKey }) {
   const match = findAdvisoryForDestination(destination);
-  if (!match) {
+  if (!match || !match.advisoryUrl) {
     return {
       matched: false,
       destination,
@@ -385,12 +531,12 @@ export async function getCountryTravelAdvisory({ destination, apiKey }) {
     };
   }
 
-  const fetchResult = await fetchAdvisoryHtml(match.advisory_url);
+  const fetchResult = await fetchAdvisoryHtml(match.advisoryUrl);
 
   const extraction = await extractAdvisoryWithGemini({
     html: fetchResult.html,
     country: match.country,
-    advisoryUrl: match.advisory_url,
+    advisoryUrl: match.advisoryUrl,
     isChallenge: fetchResult.isChallenge,
     apiKey,
   });
@@ -398,9 +544,7 @@ export async function getCountryTravelAdvisory({ destination, apiKey }) {
   return {
     matched: true,
     destination,
-    rank: match.rank,
     advisory: {
-      rank: match.rank,
       ...extraction,
     },
   };
