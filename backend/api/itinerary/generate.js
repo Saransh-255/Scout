@@ -1,6 +1,7 @@
 import { connectToDatabase } from '../../src/lib/db.js';
 import { generateItineraryAI } from '../../src/lib/gemini.js';
 import { getTripAdvisorAttractions } from '../../src/lib/tripadvisorAttractions.js';
+import { getCountryTravelAdvisory } from '../../src/lib/countryAdvisories.js';
 import { ItineraryItem } from '../../src/models/ItineraryItem.js';
 import { Trip } from '../../src/models/Trip.js';
 
@@ -76,6 +77,20 @@ export default async function handler(req, res) {
       }
     }
 
+    // 1.7 Fetch Official Travel Advisory using Gemini 3.5 Flash-Lite if destination matches
+    let travelAdvisory = null;
+    try {
+      const advisoryData = await getCountryTravelAdvisory({
+        destination: destination.trim(),
+        apiKey,
+      });
+      if (advisoryData && advisoryData.matched && advisoryData.advisory) {
+        travelAdvisory = advisoryData.advisory;
+      }
+    } catch (advErr) {
+      console.warn(`[Generate API] Could not fetch travel advisory: ${advErr.message}`);
+    }
+
     // 2. Generate structured itinerary via Gemini AI
     const aiResult = await generateItineraryAI({
       destination: destination.trim(),
@@ -86,6 +101,7 @@ export default async function handler(req, res) {
       preferences: preferences || {},
       tripAdvisorAttractions,
       documentId,
+      travelAdvisory,
       apiKey,
     });
 
@@ -112,6 +128,7 @@ export default async function handler(req, res) {
       departureTime: departureTime || '11:00',
       status: 'planning',
       preferences: preferences || {},
+      travelAdvisory: travelAdvisory || undefined,
       aiSummary: aiResult.summary || '',
     });
 

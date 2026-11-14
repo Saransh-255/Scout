@@ -7,6 +7,7 @@ import {
 } from '@/types/itinerary';
 import { TravelData } from '@/types/travel';
 import { parseTimeToMinutes } from '@/utils/date';
+import { fetchCountryAdvisory } from '@/services/advisoryApi';
 
 const CANDIDATE_MODELS = [
   process.env.EXPO_PUBLIC_GEMINI_MODEL,
@@ -343,6 +344,13 @@ Return ONLY a valid JSON object matching this schema:
           : [0, 0];
 
       const tripId = `trip_${Date.now()}`;
+      let travelAdvisory = null;
+      try {
+        travelAdvisory = await fetchCountryAdvisory(destination, resolvedKey);
+      } catch (advErr) {
+        console.warn('[Gemini Client Itinerary] Could not fetch advisory:', advErr);
+      }
+
       const trip: Trip = {
         _id: tripId,
         title: parsed?.tripTitle || `${destination} Travel Itinerary`,
@@ -361,6 +369,7 @@ Return ONLY a valid JSON object matching this schema:
           pacing,
           interests: payload.preferences?.interests || ['Sightseeing', 'Food'],
         },
+        travelAdvisory: travelAdvisory || undefined,
         aiSummary: parsed?.summary || `A dynamic ${diffDays}-day ${pacing} itinerary for ${destination}.`,
       };
 

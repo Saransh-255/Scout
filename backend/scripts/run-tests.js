@@ -5,11 +5,18 @@ import mongoose from 'mongoose';
 import aggregateHandler from '../api/cron/aggregate-advisories.js';
 import attractionsHandler from '../api/destinations/attractions.js';
 import healthHandler from '../api/health.js';
+import advisoryHandler from '../api/destinations/advisory.js';
 import generateHandler from '../api/itinerary/generate.js';
 import healHandler from '../api/itinerary/heal.js';
 import visionHandler from '../api/vision/analyze.js';
 import { fetchAdvisoryContent } from '../src/lib/advisoryFetcher.js';
 import { ADVISORY_SOURCES, getSourcesForCountry } from '../src/lib/advisorySources.js';
+import {
+  OFFICIAL_COUNTRY_ADVISORIES,
+  findAdvisoryForDestination,
+  fetchAdvisoryHtml,
+  getCountryTravelAdvisory,
+} from '../src/lib/countryAdvisories.js';
 import { parseAdvisoryForScams, parseJsonFromText } from '../src/lib/gemini.js';
 import { validateScamEntry } from '../src/lib/scamIngestion.js';
 import { extractGeoId, fetchTripAdvisorHtml } from '../src/lib/tripadvisorAttractions.js';
@@ -720,6 +727,146 @@ await testAsync('visionHandler returns 400 when base64Image is missing', async (
   assert.strictEqual(res.statusCode, 400);
   assert.strictEqual(res.data.success, false);
   assert.ok(res.data.error.includes('base64Image is required'));
+});
+
+console.log(`\n--- 10. Testing Official Travel Advisories (State Department & Gemini 3.5 Flash-Lite) ---`);
+
+test('OFFICIAL_COUNTRY_ADVISORIES contains all 30 official destinations with valid URLs', () => {
+  assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES.length, 30);
+  for (const item of OFFICIAL_COUNTRY_ADVISORIES) {
+    assert.ok(typeof item.rank === 'number' && item.rank >= 1 && item.rank <= 30);
+    assert.ok(typeof item.country === 'string' && item.country.length > 0);
+    assert.ok(item.advisory_url.startsWith('https://travel.state.gov/en/international-travel/travel-advisories/'));
+    assert.ok(item.advisory_url.endsWith('.html'));
+  }
+});
+
+test('findAdvisoryForDestination accurately matches exact country names', () => {
+  const france = findAdvisoryForDestination('France');
+  assert.ok(france);
+  assert.strictEqual(france.country, 'France');
+  assert.strictEqual(france.rank, 1);
+
+  const japan = findAdvisoryForDestination('Japan');
+  assert.ok(japan);
+  assert.strictEqual(japan.country, 'Japan');
+  assert.strictEqual(japan.rank, 9);
+
+  const mexico = findAdvisoryForDestination('Mexico');
+  assert.ok(mexico);
+  assert.strictEqual(mexico.country, 'Mexico');
+  assert.strictEqual(mexico.rank, 6);
+});
+
+test('findAdvisoryForDestination matches cities and common aliases', () => {
+  const paris = findAdvisoryForDestination('Paris');
+  assert.ok(paris);
+  assert.strictEqual(paris.country, 'France');
+
+  const tokyo = findAdvisoryForDestination('Tokyo, Japan');
+  assert.ok(tokyo);
+  assert.strictEqual(tokyo.country, 'Japan');
+
+  const london = findAdvisoryForDestination('London, UK');
+  assert.ok(london);
+  assert.strictEqual(london.country, 'United Kingdom');
+
+  const cancun = findAdvisoryForDestination('Cancun');
+  assert.ok(cancun);
+  assert.strictEqual(cancun.country, 'Mexico');
+});
+
+test('findAdvisoryForDestination returns null for unknown destinations and invalid inputs', () => {
+  assert.strictEqual(findAdvisoryForDestination('Atlantis Underwater'), null);
+  assert.strictEqual(findAdvisoryForDestination(''), null);
+  assert.strictEqual(findAdvisoryForDestination(null), null);
+  assert.strictEqual(findAdvisoryForDestination(undefined), null);
+});
+
+await testAsync('fetchAdvisoryHtml safely fetches advisory URL without unhandled errors', async () => {
+  const result = await fetchAdvisoryHtml('https://travel.state.gov/en/international-travel/travel-advisories/france.html');
+  assert.ok(result);
+  assert.strictEqual(result.url, 'https://travel.state.gov/en/international-travel/travel-advisories/france.html');
+  assert.ok(typeof result.status === 'number');
+  assert.ok(typeof result.isChallenge === 'boolean');
+});
+
+test('Trip model supports travelAdvisory subdocument validation', () => {
+  const trip = new Trip({
+    title: 'Paris Safety Tour',
+    destination: 'Paris, France',
+    destinationLocation: {
+      type: 'Point',
+      coordinates: [2.3522, 48.8566],
+    },
+    startDate: new Date('2025-06-01'),
+    endDate: new Date('2025-06-05'),
+    travelAdvisory: {
+      country: 'France',
+      rank: 1,
+      advisoryUrl: 'https://travel.state.gov/en/international-travel/travel-advisories/france.html',
+      advisoryLevel: 2,
+      levelDescription: 'Level 2: Exercise Increased Caution',
+      badgeColor: 'amber',
+      summary: 'Exercise increased caution in France due to terrorism and civil unrest.',
+      alertAreas: ['Parisian suburbs', 'Major public transit hubs'],
+      keyPrecautions: ['Be aware of your surroundings', 'Follow instructions of local authorities'],
+      source: 'state_gov_catalog',
+      challengeDetected: true,
+    },
+  });
+
+  const err = trip.validateSync();
+  assert.strictEqual(err, undefined, 'Trip model with travelAdvisory should validate without errors');
+  assert.strictEqual(trip.travelAdvisory.advisoryLevel, 2);
+  assert.strictEqual(trip.travelAdvisory.badgeColor, 'amber');
+});
+
+await testAsync('advisoryHandler handles OPTIONS with 200 and CORS headers', async () => {
+  const req = { method: 'OPTIONS' };
+  const res = createMockRes();
+  await advisoryHandler(req, res);
+  assert.strictEqual(res.statusCode, 200);
+  assert.strictEqual(res.headers['Access-Control-Allow-Origin'], '*');
+});
+
+await testAsync('advisoryHandler rejects non-GET methods (POST, PUT, DELETE) with 405', async () => {
+  const req = { method: 'POST', query: { destination: 'France' } };
+  const res = createMockRes();
+  await advisoryHandler(req, res);
+  assert.strictEqual(res.statusCode, 405);
+  assert.strictEqual(res.data.success, false);
+});
+
+await testAsync('advisoryHandler returns 400 when destination query param is missing', async () => {
+  const req = { method: 'GET', query: {} };
+  const res = createMockRes();
+  await advisoryHandler(req, res);
+  assert.strictEqual(res.statusCode, 400);
+  assert.strictEqual(res.data.success, false);
+});
+
+await testAsync('advisoryHandler returns matched: false for unknown destinations', async () => {
+  const req = { method: 'GET', query: { destination: 'Atlantis Kingdom' } };
+  const res = createMockRes();
+  await advisoryHandler(req, res);
+  assert.strictEqual(res.statusCode, 200);
+  assert.strictEqual(res.data.success, true);
+  assert.strictEqual(res.data.matched, false);
+  assert.strictEqual(res.data.advisory, null);
+});
+
+await testAsync('getCountryTravelAdvisory coordinator returns structured advisory for matched country', async () => {
+  const result = await getCountryTravelAdvisory({ destination: 'France' });
+  assert.strictEqual(result.matched, true);
+  assert.strictEqual(result.rank, 1);
+  assert.ok(result.advisory);
+  assert.strictEqual(result.advisory.country, 'France');
+  assert.ok(result.advisory.advisoryLevel >= 1 && result.advisory.advisoryLevel <= 4);
+  assert.ok(result.advisory.levelDescription);
+  assert.ok(result.advisory.badgeColor);
+  assert.ok(result.advisory.summary);
+  assert.ok(Array.isArray(result.advisory.keyPrecautions));
 });
 
 console.log(`\n========================================`);

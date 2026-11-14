@@ -14,6 +14,7 @@ import {
   parseLocalDate,
 } from '@/utils/date';
 import { ItineraryItemCard } from './ItineraryItemCard';
+import { TravelAdvisoryCard } from './TravelAdvisoryCard';
 
 type ItineraryTimelineProps = {
   trip: Trip;
@@ -127,6 +128,11 @@ export function ItineraryTimeline({
           <Text style={styles.tripSummary}>{trip.aiSummary}</Text>
         ) : null}
       </View>
+
+      {/* Official State Department Travel Advisory Highlight */}
+      {trip.travelAdvisory ? (
+        <TravelAdvisoryCard advisory={trip.travelAdvisory} />
+      ) : null}
 
       {/* Real-time Healing Notification Banner */}
       {healingSummary ? (

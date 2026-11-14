@@ -2,6 +2,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import express from 'express';
 import aggregateHandler from '../api/cron/aggregate-advisories.js';
+import advisoryHandler from '../api/destinations/advisory.js';
 import attractionsHandler from '../api/destinations/attractions.js';
 import typeaheadHandler from '../api/destinations/typeahead.js';
 import healthHandler from '../api/health.js';
@@ -33,6 +34,7 @@ const adapt = (handler) => async (req, res) => {
 app.get('/api/health', adapt(healthHandler));
 app.get('/api/destinations/typeahead', adapt(typeaheadHandler));
 app.get('/api/destinations/attractions', adapt(attractionsHandler));
+app.get('/api/destinations/advisory', adapt(advisoryHandler));
 app.post('/api/itinerary/generate', adapt(generateHandler));
 app.post('/api/itinerary/heal', adapt(healHandler));
 app.post('/api/vision/analyze', adapt(visionHandler));

@@ -51,6 +51,20 @@ export type ItineraryItem = {
   };
 };
 
+export type TravelAdvisory = {
+  country: string;
+  rank?: number;
+  advisoryUrl: string;
+  advisoryLevel: number; // 1, 2, 3, or 4
+  levelDescription: string;
+  badgeColor?: 'green' | 'amber' | 'orange' | 'red' | string;
+  summary: string;
+  alertAreas?: string[];
+  keyPrecautions?: string[];
+  source?: string;
+  challengeDetected?: boolean;
+};
+
 export type Trip = {
   _id: string;
   userId?: string | null;
@@ -69,6 +83,7 @@ export type Trip = {
     interests?: string[];
     customNotes?: string;
   };
+  travelAdvisory?: TravelAdvisory | null;
   aiSummary?: string;
 };
 

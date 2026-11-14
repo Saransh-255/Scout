@@ -55,6 +55,7 @@ export async function generateItineraryAI({
   preferences = {},
   tripAdvisorAttractions = [],
   documentId = null,
+  travelAdvisory = null,
   apiKey,
 }) {
   const genAI = getGeminiClient(apiKey);
@@ -97,6 +98,19 @@ INSTRUCTION: You MUST prominently incorporate these verified TripAdvisor attract
 `
       : '';
 
+  const advisoryBlock = travelAdvisory
+    ? `
+OFFICIAL GOVERNMENT TRAVEL ADVISORY CONTEXT:
+Country: ${travelAdvisory.country}
+Official Advisory Level: ${travelAdvisory.levelDescription || `Level ${travelAdvisory.advisoryLevel}`}
+Summary: ${travelAdvisory.summary || ''}
+${Array.isArray(travelAdvisory.alertAreas) && travelAdvisory.alertAreas.length > 0 ? `Alert / High-Risk Areas to Avoid: ${travelAdvisory.alertAreas.join('; ')}` : ''}
+${Array.isArray(travelAdvisory.keyPrecautions) && travelAdvisory.keyPrecautions.length > 0 ? `Key Safety Precautions: ${travelAdvisory.keyPrecautions.join('; ')}` : ''}
+
+SAFETY INSTRUCTION: You MUST take the above official travel advisory into account. Avoid scheduling activities in any dangerous/alert areas mentioned above.
+`
+    : '';
+
   const prompt = `
 You are Scout, an expert AI travel itinerary planner.
 Generate a structured, comprehensive, and realistic travel itinerary for the following trip:
@@ -104,6 +118,7 @@ Generate a structured, comprehensive, and realistic travel itinerary for the fol
 Destination: "${destination}"
 ${documentId ? `TripAdvisor Destination ID: ${documentId}` : ''}
 ${attractionsBlock}
+${advisoryBlock}
 Dates: ${startDate} to ${endDate}
 Total Trip Duration: Exactly ${totalDays} day(s) (Day 1 through Day ${totalDays})
 Arrival Time on Day 1: ${arrivalTime}

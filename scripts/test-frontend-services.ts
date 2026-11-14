@@ -3,6 +3,11 @@
 
 import http from 'http';
 import { apiGenerateItinerary, apiHealItinerary } from '@/services/itineraryApi';
+import {
+  OFFICIAL_COUNTRY_ADVISORIES,
+  findAdvisoryForDestination,
+  fetchCountryAdvisory,
+} from '@/services/advisoryApi';
 import { buildTripContextPrompt } from '@/services/gemini';
 import { calculateNights, formatDisplayDate, toISODateString } from '@/utils/date';
 
@@ -165,6 +170,46 @@ async function runAll() {
             ],
           })
         );
+        return;
+      }
+
+      if (req.url?.startsWith('/api/destinations/advisory')) {
+        const urlObj = new URL(req.url, 'http://localhost');
+        const destination = urlObj.searchParams.get('destination') || '';
+        const match = findAdvisoryForDestination(destination);
+        if (match) {
+          res.writeHead(200);
+          res.end(
+            JSON.stringify({
+              success: true,
+              matched: true,
+              destination,
+              rank: match.rank,
+              advisory: {
+                country: match.country,
+                rank: match.rank,
+                advisoryUrl: match.advisory_url,
+                advisoryLevel: 2,
+                levelDescription: 'Level 2: Exercise Increased Caution',
+                badgeColor: 'amber',
+                summary: `Official travel advisory for ${match.country}.`,
+                alertAreas: ['Border regions'],
+                keyPrecautions: ['Maintain situational awareness'],
+                source: 'state_gov_html',
+              },
+            })
+          );
+        } else {
+          res.writeHead(200);
+          res.end(
+            JSON.stringify({
+              success: true,
+              matched: false,
+              destination,
+              advisory: null,
+            })
+          );
+        }
         return;
       }
 
@@ -358,6 +403,45 @@ async function runAll() {
       assert.strictEqual(res.success, true);
       assert.strictEqual(res.trip.arrivalTime, '16:30');
       assert.strictEqual(res.trip.departureTime, '10:00');
+    });
+
+    test('OFFICIAL_COUNTRY_ADVISORIES metadata list contains all 30 official countries', () => {
+      assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES.length, 30);
+      assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES[0].country, 'France');
+      assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES[0].rank, 1);
+      assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES[29].country, 'Malaysia');
+      assert.strictEqual(OFFICIAL_COUNTRY_ADVISORIES[29].rank, 30);
+    });
+
+    test('findAdvisoryForDestination correctly resolves countries, cities, and aliases', () => {
+      const franceMatch = findAdvisoryForDestination('Paris, France');
+      assert.ok(franceMatch);
+      assert.strictEqual(franceMatch.country, 'France');
+
+      const japanMatch = findAdvisoryForDestination('Tokyo');
+      assert.ok(japanMatch);
+      assert.strictEqual(japanMatch.country, 'Japan');
+
+      const spainMatch = findAdvisoryForDestination('Barcelona, Spain');
+      assert.ok(spainMatch);
+      assert.strictEqual(spainMatch.country, 'Spain');
+
+      const unknownMatch = findAdvisoryForDestination('NonExistentLand');
+      assert.strictEqual(unknownMatch, null);
+    });
+
+    await testAsync('fetchCountryAdvisory retrieves advisory from backend for valid destinations', async () => {
+      const advisory = await fetchCountryAdvisory('Paris, France', undefined, mockServerUrl);
+      assert.ok(advisory);
+      assert.strictEqual(advisory.country, 'France');
+      assert.strictEqual(advisory.advisoryLevel, 2);
+      assert.strictEqual(advisory.badgeColor, 'amber');
+      assert.ok(advisory.advisoryUrl.includes('france.html'));
+    });
+
+    await testAsync('fetchCountryAdvisory returns null for destinations outside the 30 countries', async () => {
+      const advisory = await fetchCountryAdvisory('Narnia City', undefined, mockServerUrl);
+      assert.strictEqual(advisory, null);
     });
   } finally {
     mockServer.close();

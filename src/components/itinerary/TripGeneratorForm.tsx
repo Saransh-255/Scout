@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { DatePickerCard } from '@/components/onboarding/DatePickerCard';
 import { FlightTimesCard } from '@/components/itinerary/FlightTimesCard';
+import { findAdvisoryForDestination } from '@/services/advisoryApi';
 import { fetchTripAdvisorTypeAhead, TripAdvisorGeoItem } from '@/services/tripadvisorApi';
 import { GenerateItineraryPayload } from '@/types/itinerary';
 import { toISODateString } from '@/utils/date';
@@ -60,6 +61,11 @@ export function TripGeneratorForm({
     'Food',
   ]);
   const [error, setError] = useState<string | null>(null);
+
+  const matchedAdvisory = useMemo(
+    () => findAdvisoryForDestination(destination),
+    [destination]
+  );
 
   // Debounce TripAdvisor TypeAhead GET requests as user inputs destination
   useEffect(() => {
@@ -223,6 +229,17 @@ export function TripGeneratorForm({
               </View>
             </TouchableOpacity>
           ))}
+        </View>
+      ) : null}
+
+      {/* Official State Dept Travel Advisory Badge Preview */}
+      {matchedAdvisory ? (
+        <View style={styles.advisoryNotice}>
+          <Text style={styles.advisoryNoticeIcon}>🛡️</Text>
+          <Text style={styles.advisoryNoticeText}>
+            Official U.S. State Dept Travel Advisory available for{' '}
+            <Text style={styles.advisoryNoticeCountry}>{matchedAdvisory.country}</Text> (Rank #{matchedAdvisory.rank}). Will be retrieved and highlighted in your itinerary.
+          </Text>
         </View>
       ) : null}
 
@@ -524,6 +541,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  advisoryNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginTop: 10,
+    gap: 8,
+  },
+  advisoryNoticeIcon: {
+    fontSize: 16,
+  },
+  advisoryNoticeText: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#1e40af',
+    flex: 1,
+    fontWeight: '500',
+  },
+  advisoryNoticeCountry: {
+    fontWeight: '700',
+    color: '#1d4ed8',
   },
 });
 
