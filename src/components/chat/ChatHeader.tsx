@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { TravelData } from '@/types/travel';
-import { formatDisplayDate } from '@/utils/date';
+import { formatDisplayDate, getItineraryDateTracking } from '@/utils/date';
 
 export type ChatHeaderProps = {
   travelData?: TravelData | null;
@@ -23,6 +23,15 @@ export function ChatHeader({
   const endDate = activeEndDate || travelData?.endDate;
   const hasDates = Boolean(startDate && endDate);
 
+  const dateTracking = useMemo(() => {
+    if (!startDate || !endDate) return null;
+    try {
+      return getItineraryDateTracking(startDate, endDate);
+    } catch {
+      return null;
+    }
+  }, [startDate, endDate]);
+
   return (
     <View style={styles.header}>
       <View style={styles.titleCol}>
@@ -39,6 +48,14 @@ export function ChatHeader({
                 {destination}
               </Text>
             </View>
+
+            {dateTracking?.isTripActive && (
+              <View style={styles.activeDayPill}>
+                <View style={styles.activeDayDot} />
+                <Text style={styles.activeDayPillText}>Day {dateTracking.currentDayOfTrip}</Text>
+              </View>
+            )}
+
             {hasDates ? (
               <Text style={styles.datesBadge} numberOfLines={1}>
                 {formatDisplayDate(startDate!)} – {formatDisplayDate(endDate!)}
@@ -99,7 +116,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 4,
-    flexWrap: 'nowrap',
+    flexWrap: 'wrap',
     gap: 6,
   },
   locationPill: {
@@ -119,6 +136,29 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#1d4ed8',
+  },
+  activeDayPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#dcfce7',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#86efac',
+    gap: 4,
+  },
+  activeDayDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#16a34a',
+  },
+  activeDayPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#15803d',
+    letterSpacing: 0.2,
   },
   datesBadge: {
     fontSize: 11,

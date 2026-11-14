@@ -7,11 +7,14 @@ import {
   View,
 } from 'react-native';
 import { ItineraryCategory, ItineraryItem } from '@/types/itinerary';
+import { ScheduleItemTimingStatus } from '@/utils/date';
 
 type ItineraryItemCardProps = {
   item: ItineraryItem;
   onCannotAttend: (item: ItineraryItem) => void;
   isHealingThisItem: boolean;
+  scheduleTiming?: ScheduleItemTimingStatus;
+  isViewingToday?: boolean;
 };
 
 const CATEGORY_META: Record<
@@ -32,13 +35,23 @@ export const ItineraryItemCard = React.memo(function ItineraryItemCard({
   item,
   onCannotAttend,
   isHealingThisItem,
+  scheduleTiming,
+  isViewingToday,
 }: ItineraryItemCardProps) {
   const cat = CATEGORY_META[item.category] || CATEGORY_META.activity;
   const isCannotAttend = item.status === 'cannot_attend' || item.status === 'skipped';
   const isHealed = item.status === 'healed';
+  const isHappeningNow = scheduleTiming === 'happening_now' && !isCannotAttend;
+  const isPast = scheduleTiming === 'past' && !isCannotAttend && !isHealed;
 
   return (
-    <View style={[styles.card, isCannotAttend && styles.cardSkipped]}>
+    <View
+      style={[
+        styles.card,
+        isCannotAttend && styles.cardSkipped,
+        isHappeningNow && styles.cardHappeningNow,
+      ]}
+    >
       {/* Top Header: Category Tag & Status Pill */}
       <View style={styles.topRow}>
         <View style={[styles.categoryBadge, { backgroundColor: cat.bg }]}>
@@ -58,10 +71,25 @@ export const ItineraryItemCard = React.memo(function ItineraryItemCard({
           </View>
         )}
 
-        {!isHealed && !isCannotAttend && (
+        {!isHealed && !isCannotAttend && isHappeningNow && (
+          <View style={styles.happeningNowBadge}>
+            <View style={styles.pulsingGreenDot} />
+            <Text style={styles.happeningNowText}>LIVE • Happening Now</Text>
+          </View>
+        )}
+
+        {!isHealed && !isCannotAttend && isPast && isViewingToday && (
+          <View style={styles.pastBadge}>
+            <Text style={styles.pastText}>✓ Completed</Text>
+          </View>
+        )}
+
+        {!isHealed && !isCannotAttend && !isHappeningNow && (!isPast || !isViewingToday) && (
           <View style={styles.scheduledBadge}>
             <View style={styles.scheduledDot} />
-            <Text style={styles.scheduledText}>Scheduled</Text>
+            <Text style={styles.scheduledText}>
+              {scheduleTiming === 'upcoming' && isViewingToday ? 'Upcoming' : 'Scheduled'}
+            </Text>
           </View>
         )}
       </View>
@@ -98,7 +126,12 @@ export const ItineraryItemCard = React.memo(function ItineraryItemCard({
       {/* Bottom Footer: Times, Cost & "Cannot Attend" Action */}
       <View style={styles.footerRow}>
         <View style={styles.timeBlock}>
-          <Text style={styles.timeText}>
+          <Text
+            style={[
+              styles.timeText,
+              isHappeningNow && styles.timeTextHappeningNow,
+            ]}
+          >
             🕒 {item.startTime} – {item.endTime}
           </Text>
           <Text style={styles.durationText}>({item.durationMinutes}m)</Text>
@@ -141,6 +174,16 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 2,
   },
+  cardHappeningNow: {
+    borderColor: '#16a34a',
+    borderWidth: 2,
+    backgroundColor: '#fbfdfb',
+    shadowColor: '#16a34a',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    elevation: 4,
+  },
   cardSkipped: {
     backgroundColor: '#f8fafc',
     borderColor: '#cbd5e1',
@@ -168,50 +211,92 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.2,
   },
-  scheduledBadge: {
+  happeningNowBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#dcfce7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#86efac',
+    gap: 5,
+  },
+  pulsingGreenDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#16a34a',
+  },
+  happeningNowText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#15803d',
+    letterSpacing: 0.2,
+  },
+  pastBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#f1f5f9',
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 10,
+    borderRadius: 8,
+  },
+  pastText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748b',
+  },
+  scheduledBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
     gap: 5,
   },
   scheduledDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#10b981',
+    backgroundColor: '#3b82f6',
   },
   scheduledText: {
     fontSize: 11,
-    color: '#475569',
     fontWeight: '600',
+    color: '#475569',
   },
   healedBadge: {
-    backgroundColor: '#f3e8ff',
+    backgroundColor: '#faf5ff',
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#e9d5ff',
   },
   healedText: {
     fontSize: 11,
-    color: '#7e22ce',
     fontWeight: '700',
+    color: '#7e22ce',
   },
   skippedBadge: {
     backgroundColor: '#fee2e2',
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#fca5a5',
   },
   skippedText: {
     fontSize: 11,
-    color: '#b91c1c',
     fontWeight: '700',
+    color: '#b91c1c',
   },
   title: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '700',
     color: '#0f172a',
     marginBottom: 4,
@@ -219,50 +304,50 @@ const styles = StyleSheet.create({
   },
   textStrikethrough: {
     textDecorationLine: 'line-through',
-    color: '#64748b',
+    color: '#94a3b8',
   },
   placeName: {
     fontSize: 13,
+    color: '#475569',
     fontWeight: '600',
-    color: '#2563eb',
     marginBottom: 4,
   },
   address: {
     fontSize: 12,
-    color: '#64748b',
-    marginBottom: 8,
+    color: '#94a3b8',
+    marginBottom: 6,
   },
   description: {
-    fontSize: 14,
+    fontSize: 13,
     color: '#334155',
-    lineHeight: 20,
-    marginBottom: 12,
+    lineHeight: 18,
+    marginBottom: 8,
   },
   descriptionDimmed: {
     color: '#94a3b8',
   },
   healingReasonBox: {
-    backgroundColor: '#faf5ff',
+    backgroundColor: '#f5f3ff',
+    borderRadius: 8,
+    padding: 8,
+    marginBottom: 8,
     borderLeftWidth: 3,
-    borderLeftColor: '#9333ea',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-    marginBottom: 12,
+    borderLeftColor: '#8b5cf6',
   },
   healingReasonText: {
     fontSize: 12,
-    color: '#6b21a8',
-    lineHeight: 17,
+    color: '#6d28d9',
+    lineHeight: 16,
     fontWeight: '500',
   },
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: 10,
+    paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: '#f1f5f9',
+    marginTop: 2,
   },
   timeBlock: {
     flexDirection: 'row',
@@ -270,29 +355,33 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   timeText: {
-    fontSize: 13,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  timeTextHappeningNow: {
+    color: '#15803d',
     fontWeight: '700',
-    color: '#0f172a',
   },
   durationText: {
-    fontSize: 12,
-    color: '#64748b',
+    fontSize: 11,
+    color: '#94a3b8',
   },
   skipButton: {
-    backgroundColor: '#fff1f2',
-    borderWidth: 1,
-    borderColor: '#fecdd3',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    backgroundColor: '#fef2f2',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#fecaca',
   },
   skipButtonDisabled: {
     opacity: 0.6,
   },
   skipButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#e11d48',
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#dc2626',
   },
   loadingInline: {
     flexDirection: 'row',
@@ -301,8 +390,8 @@ const styles = StyleSheet.create({
   },
   healingActionText: {
     fontSize: 11,
-    color: '#e11d48',
     fontWeight: '600',
+    color: '#ef4444',
   },
 });
 

@@ -466,6 +466,104 @@ async function runAll() {
     assert.strictEqual(afterDelete, null, 'Expected travel data to be null after deletion');
   });
 
+  console.log('\n--- 4. Testing Date Tracking & Live Schedule Utilities ---');
+
+  const {
+    getItineraryDateTracking,
+    getDateForDayNumber,
+    parseTimeToMinutes,
+    getItemScheduleTiming,
+    parseLocalDate,
+  } = await import('../src/utils/date.js');
+
+  test('getDateForDayNumber computes correct calendar date for each day', () => {
+    const start = '2026-11-13';
+    const day1 = getDateForDayNumber(start, 1);
+    const day2 = getDateForDayNumber(start, 2);
+    const day3 = getDateForDayNumber(start, 3);
+
+    assert.strictEqual(day1.getDate(), 13);
+    assert.strictEqual(day2.getDate(), 14);
+    assert.strictEqual(day3.getDate(), 15);
+  });
+
+  test('getItineraryDateTracking identifies active trip and defaults to active day', () => {
+    const start = '2026-11-13';
+    const end = '2026-11-16';
+    const fakeToday = parseLocalDate('2026-11-14'); // Day 2
+
+    const tracking = getItineraryDateTracking(start, end, fakeToday, [1, 2, 3, 4]);
+    assert.strictEqual(tracking.isTripActive, true);
+    assert.strictEqual(tracking.isUpcoming, false);
+    assert.strictEqual(tracking.isPast, false);
+    assert.strictEqual(tracking.activeDayNumber, 2);
+    assert.strictEqual(tracking.currentDayOfTrip, 2);
+    assert.strictEqual(tracking.totalDays, 4);
+    assert.ok(tracking.statusText.includes('Day 2 of 4'));
+    assert.strictEqual(tracking.dayDateMap[2].isToday, true);
+    assert.strictEqual(tracking.dayDateMap[1].isToday, false);
+  });
+
+  test('getItineraryDateTracking handles upcoming trip and defaults to Day 1', () => {
+    const start = '2026-11-20';
+    const end = '2026-11-25';
+    const fakeToday = parseLocalDate('2026-11-14');
+
+    const tracking = getItineraryDateTracking(start, end, fakeToday, [1, 2, 3, 4, 5, 6]);
+    assert.strictEqual(tracking.isTripActive, false);
+    assert.strictEqual(tracking.isUpcoming, true);
+    assert.strictEqual(tracking.isPast, false);
+    assert.strictEqual(tracking.activeDayNumber, 1);
+    assert.strictEqual(tracking.daysUntilTrip, 6);
+    assert.strictEqual(tracking.statusType, 'upcoming');
+    assert.ok(tracking.statusText.includes('Starts in 6 days'));
+  });
+
+  test('getItineraryDateTracking handles completed trip', () => {
+    const start = '2026-11-01';
+    const end = '2026-11-05';
+    const fakeToday = parseLocalDate('2026-11-14');
+
+    const tracking = getItineraryDateTracking(start, end, fakeToday, [1, 2, 3, 4, 5]);
+    assert.strictEqual(tracking.isTripActive, false);
+    assert.strictEqual(tracking.isUpcoming, false);
+    assert.strictEqual(tracking.isPast, true);
+    assert.strictEqual(tracking.statusType, 'completed');
+    assert.strictEqual(tracking.statusText, '✅ Trip Completed');
+  });
+
+  test('parseTimeToMinutes parses 24h and 12h times accurately', () => {
+    assert.strictEqual(parseTimeToMinutes('09:30'), 570);
+    assert.strictEqual(parseTimeToMinutes('14:15'), 855);
+    assert.strictEqual(parseTimeToMinutes('2:30 PM'), 870);
+    assert.strictEqual(parseTimeToMinutes('9:00 AM'), 540);
+  });
+
+  test('getItemScheduleTiming classifies live, upcoming, and completed items', () => {
+    // Simulated current time: 11:30 AM (690 minutes)
+    const fakeNow = new Date(2026, 10, 14, 11, 30, 0);
+
+    // Happening now: 11:00 - 13:00
+    const nowStatus = getItemScheduleTiming('11:00', '13:00', true, false, false, fakeNow);
+    assert.strictEqual(nowStatus, 'happening_now');
+
+    // Upcoming: 14:00 - 16:00
+    const upcomingStatus = getItemScheduleTiming('14:00', '16:00', true, false, false, fakeNow);
+    assert.strictEqual(upcomingStatus, 'upcoming');
+
+    // Past: 09:00 - 11:00
+    const pastStatus = getItemScheduleTiming('09:00', '11:00', true, false, false, fakeNow);
+    assert.strictEqual(pastStatus, 'past');
+
+    // If day is past:
+    const dayPastStatus = getItemScheduleTiming('14:00', '16:00', false, true, false, fakeNow);
+    assert.strictEqual(dayPastStatus, 'past');
+
+    // If day is future:
+    const dayFutureStatus = getItemScheduleTiming('09:00', '11:00', false, false, true, fakeNow);
+    assert.strictEqual(dayFutureStatus, 'upcoming');
+  });
+
   console.log(`\n========================================`);
   console.log(`Results: ${passedTests}/${totalTests} tests passed`);
   console.log(`========================================\n`);
