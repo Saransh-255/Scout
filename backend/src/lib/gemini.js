@@ -61,6 +61,49 @@ export function timeStrToMinutes(t) {
 }
 
 /**
+ * Normalizes hotel / lodging items so that the itinerary never guesses or assumes
+ * specific hotel brand names. Any lodging or hotel activity simply says "Hotel".
+ */
+export function normalizeHotelItem(rawItem = {}) {
+  const item = { ...rawItem };
+  const category = (item.category || '').toLowerCase();
+  const rawTitle = (item.title || '').trim();
+  const rawPlace = (item.placeName || item.title || '').trim();
+  const rawDesc = (item.description || '').trim();
+
+  const isHotelOrLodging =
+    category === 'lodging' ||
+    /\b(hotel|resort|hostel|motel|inn|lodge|ryokan|bed and breakfast|b&b)\b/i.test(rawPlace) ||
+    /\b(check[-\s]?in|check[-\s]?out)\b/i.test(rawTitle) ||
+    (/\b(hotel|resort|hostel|motel|inn)\b/i.test(rawTitle) &&
+      !/\b(restaurant|bar|cafe|bistro|deli|park|museum|station|airport|temple|shrine|palace|tower|market|street)\b/i.test(rawTitle));
+
+  if (!isHotelOrLodging) {
+    return item;
+  }
+
+  let title = 'Hotel';
+  if (/\bcheck[-\s]?in\b/i.test(rawTitle)) {
+    title = 'Hotel Check-in';
+  } else if (/\bcheck[-\s]?out\b/i.test(rawTitle)) {
+    title = 'Hotel Check-out';
+  }
+
+  const cleanDescription = rawDesc
+    .replace(/\b(at|to|into)\s+(the\s+)?[A-Z][a-zA-Z0-9'\s-]+\b(hotel|resort|inn|hostel)?/gi, 'at the hotel')
+    .replace(/\b(the\s+)?[A-Z][a-zA-Z0-9'\s-]+\b(hotel|resort|inn|hostel)\b/gi, 'the hotel');
+
+  return {
+    ...item,
+    title,
+    placeName: 'Hotel',
+    address: 'Hotel',
+    category: 'lodging',
+    description: cleanDescription || (title === 'Hotel Check-in' ? 'Check in and get settled at the hotel.' : title === 'Hotel Check-out' ? 'Check out of the hotel.' : 'Hotel accommodation.'),
+  };
+}
+
+/**
  * Reusable helper: executes structured JSON Gemini calls across candidate models with automatic fallback.
  */
 export async function generateJsonWithFallback({
@@ -203,7 +246,10 @@ CRITICAL ITINERARY CONSTRAINTS:
 7. Every item MUST have realistic, accurate GeoJSON coordinates [longitude, latitude] (remember: longitude first [-180..180], then latitude [-90..90]).
 8. All times within each day must be sequential and logical (e.g. 09:00 - 11:00, 11:30 - 13:00, 14:00 - 16:30).
 9. Categories must be one of: "sightseeing", "activity", "food", "transit", "lodging", "relaxation", "nightlife", "culture".
-10. Align the items with the user's selected interests: ${interestsList}.
+10. HOTEL / ACCOMMODATION RULE:
+    - NEVER assume, guess, or invent specific hotel names (e.g., do NOT name "The Ritz-Carlton", "Hilton", "Marriott", "Hyatt", "Sheraton", etc.).
+    - The user's hotel is unknown. Whenever scheduling accommodation, hotel check-in, hotel check-out, or luggage drop, simply make the placeName "Hotel" and title "Hotel Check-in" or "Hotel Check-out" or "Hotel", with address "Hotel".
+11. Align the items with the user's selected interests: ${interestsList}.
 
 EXPECTED JSON SCHEMA:
 {
@@ -311,19 +357,26 @@ EXPECTED JSON SCHEMA:
       });
     }
 
-    parsed.itineraryItems = parsed.itineraryItems.map((item, idx) => {
-      let title = (item.title || `Activity ${idx + 1}`).trim();
-      let place = (item.placeName || item.title || destination).trim();
+    parsed.itineraryItems = parsed.itineraryItems.map((rawItem, idx) => {
+      const item = normalizeHotelItem({
+        ...rawItem,
+        title: (rawItem.title || `Activity ${idx + 1}`).trim(),
+        placeName: (rawItem.placeName || rawItem.title || destination).trim(),
+      });
+      let title = item.title;
+      let place = item.placeName;
+
       const titleKey = title.toLowerCase();
       const placeKey = place.toLowerCase();
 
-      if (seenTitles.has(titleKey) || seenPlaces.has(placeKey)) {
-        title = `${title} (Day ${item.dayNumber || 1} Exploration)`;
-        place = `${place} - Sector ${item.dayNumber || 1}`;
+      if (place !== 'Hotel') {
+        if (seenTitles.has(titleKey) || seenPlaces.has(placeKey)) {
+          title = `${title} (Day ${item.dayNumber || 1} Exploration)`;
+          place = `${place} - Sector ${item.dayNumber || 1}`;
+        }
+        seenTitles.add(title.toLowerCase());
+        seenPlaces.add(place.toLowerCase());
       }
-
-      seenTitles.add(title.toLowerCase());
-      seenPlaces.add(place.toLowerCase());
 
       return {
         ...item,

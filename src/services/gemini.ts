@@ -251,6 +251,55 @@ export async function sendChatMessage(
 }
 
 /**
+ * Normalizes hotel / lodging items so that the itinerary never guesses or assumes
+ * specific hotel brand names. Any lodging or hotel activity simply says "Hotel".
+ */
+export function normalizeHotelItem<T extends {
+  title?: string;
+  placeName?: string;
+  address?: string;
+  category?: string;
+  description?: string;
+}>(item: T): T {
+  const category = (item.category || '').toLowerCase();
+  const rawTitle = (item.title || '').trim();
+  const rawPlace = (item.placeName || item.title || '').trim();
+  const rawDesc = (item.description || '').trim();
+
+  const isHotelOrLodging =
+    category === 'lodging' ||
+    /\b(hotel|resort|hostel|motel|inn|lodge|ryokan|bed and breakfast|b&b)\b/i.test(rawPlace) ||
+    /\b(check[-\s]?in|check[-\s]?out)\b/i.test(rawTitle) ||
+    (/\b(hotel|resort|hostel|motel|inn)\b/i.test(rawTitle) &&
+      !/\b(restaurant|bar|cafe|bistro|deli|park|museum|station|airport|temple|shrine|palace|tower|market|street)\b/i.test(rawTitle));
+
+  if (!isHotelOrLodging) {
+    return item;
+  }
+
+  let title = 'Hotel';
+  if (/\bcheck[-\s]?in\b/i.test(rawTitle)) {
+    title = 'Hotel Check-in';
+  } else if (/\bcheck[-\s]?out\b/i.test(rawTitle)) {
+    title = 'Hotel Check-out';
+  }
+
+  // Clean description to avoid guessed hotel brand names
+  const cleanDescription = rawDesc
+    .replace(/\b(at|to|into)\s+(the\s+)?[A-Z][a-zA-Z0-9'\s-]+\b(hotel|resort|inn|hostel)?/gi, 'at the hotel')
+    .replace(/\b(the\s+)?[A-Z][a-zA-Z0-9'\s-]+\b(hotel|resort|inn|hostel)\b/gi, 'the hotel');
+
+  return {
+    ...item,
+    title,
+    placeName: 'Hotel',
+    address: 'Hotel',
+    category: 'lodging',
+    description: cleanDescription || (title === 'Hotel Check-in' ? 'Check in and get settled at the hotel.' : title === 'Hotel Check-out' ? 'Check out of the hotel.' : 'Hotel accommodation.'),
+  };
+}
+
+/**
  * Generate a complete, dynamic itinerary directly using Gemini AI with zero canned listings.
  */
 export async function generateItineraryWithGemini(
@@ -290,6 +339,10 @@ CRITICAL FLIGHT / TRANSIT TIMING CONSTRAINTS:
    - DO NOT schedule any activity that starts at or extends past ${departureTime} on Day ${diffDays}.
    - All activities on Day ${diffDays} MUST finish with buffer before ${departureTime} for checkout and transit.
    - If departure is in the morning, schedule only a brief morning breakfast or direct transit.
+
+HOTEL / ACCOMMODATION CONSTRAINT:
+- NEVER assume, guess, or invent specific hotel names (e.g., do NOT name "The Ritz-Carlton", "Hilton", "Marriott", "Hyatt", "Sheraton", etc.).
+- The user's hotel is unknown. Whenever scheduling accommodation, hotel check-in, hotel check-out, or luggage drop, simply make the placeName "Hotel" and title "Hotel Check-in" or "Hotel Check-out" or "Hotel", with address "Hotel".
 
 CRITICAL REQUIREMENTS:
 1. Every activity must be a REAL, SPECIFIC, VERIFIABLE place or establishment in ${destination} (not generic placeholders).
@@ -413,7 +466,7 @@ Return ONLY a valid JSON object matching this schema:
       startTime: startStr,
       endTime: endStr,
       durationMinutes: 120,
-      description: `Arrive in ${destination} at ${arrivalTime}, check in, and enjoy a local dinner.`,
+      description: `Arrive in ${destination} at ${arrivalTime}, check in at the hotel, and enjoy a local dinner.`,
       cost: 35,
       location: { type: 'Point', coordinates: cityCoords },
     });
@@ -422,16 +475,19 @@ Return ONLY a valid JSON object matching this schema:
   const seenTitles = new Set<string>();
   const seenPlaces = new Set<string>();
 
-  const items: ItineraryItem[] = filteredRawItems.map((item: any, idx: number) => {
+  const items: ItineraryItem[] = filteredRawItems.map((rawItem: any, idx: number) => {
+    const item = normalizeHotelItem(rawItem);
     let title = (item.title || `Activity ${idx + 1}`).trim();
     let place = (item.placeName || item.title || destination).trim();
 
-    if (seenTitles.has(title.toLowerCase()) || seenPlaces.has(place.toLowerCase())) {
-      title = `${title} (Day ${item.dayNumber || 1})`;
-      place = `${place} - Stop ${item.dayNumber || 1}`;
+    if (place !== 'Hotel') {
+      if (seenTitles.has(title.toLowerCase()) || seenPlaces.has(place.toLowerCase())) {
+        title = `${title} (Day ${item.dayNumber || 1})`;
+        place = `${place} - Stop ${item.dayNumber || 1}`;
+      }
+      seenTitles.add(title.toLowerCase());
+      seenPlaces.add(place.toLowerCase());
     }
-    seenTitles.add(title.toLowerCase());
-    seenPlaces.add(place.toLowerCase());
 
     const dayNum = Number(item.dayNumber) || 1;
     const dayDate = new Date(start.getTime() + (dayNum - 1) * 24 * 60 * 60 * 1000);

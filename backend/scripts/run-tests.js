@@ -19,7 +19,7 @@ import {
   fetchAdvisoryHtml,
   getCountryTravelAdvisory,
 } from '../src/lib/countryAdvisories.js';
-import { parseAdvisoryForScams, parseJsonFromText } from '../src/lib/gemini.js';
+import { normalizeHotelItem, parseAdvisoryForScams, parseJsonFromText } from '../src/lib/gemini.js';
 import { validateScamEntry } from '../src/lib/scamIngestion.js';
 import { extractGeoId, fetchTripAdvisorHtml } from '../src/lib/tripadvisorAttractions.js';
 import { Expense } from '../src/models/Expense.js';
@@ -303,6 +303,39 @@ test('parseJsonFromText extracts JSON object embedded in conversational text', (
   const result = parseJsonFromText(raw);
   assert.strictEqual(result.destination, 'Rome');
   assert.strictEqual(result.status, 'ok');
+});
+
+test('normalizeHotelItem normalizes guessed hotel names to Hotel and category lodging', () => {
+  const item1 = normalizeHotelItem({
+    title: 'Check-in at Tokyo Marriott Hotel',
+    placeName: 'Tokyo Marriott Hotel',
+    address: '4-7-36 Kitashinagawa, Shinagawa City, Tokyo',
+    category: 'lodging',
+    description: 'Check in at the Marriott Hotel and unpack bags.',
+  });
+  assert.strictEqual(item1.placeName, 'Hotel');
+  assert.strictEqual(item1.title, 'Hotel Check-in');
+  assert.strictEqual(item1.address, 'Hotel');
+  assert.strictEqual(item1.category, 'lodging');
+
+  const item2 = normalizeHotelItem({
+    title: 'Check-out from Hilton Paris Opera',
+    placeName: 'Hilton Paris Opera',
+    address: '108 Rue Saint-Lazare, Paris',
+    category: 'lodging',
+  });
+  assert.strictEqual(item2.placeName, 'Hotel');
+  assert.strictEqual(item2.title, 'Hotel Check-out');
+  assert.strictEqual(item2.address, 'Hotel');
+
+  const item3 = normalizeHotelItem({
+    title: 'Sensō-ji Temple Visit',
+    placeName: 'Sensō-ji Temple',
+    address: 'Asakusa, Tokyo',
+    category: 'sightseeing',
+  });
+  assert.strictEqual(item3.placeName, 'Sensō-ji Temple');
+  assert.strictEqual(item3.title, 'Sensō-ji Temple Visit');
 });
 
 console.log('\n--- 4. Testing Vercel Serverless Function Handlers ---');

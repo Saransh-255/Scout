@@ -2,10 +2,6 @@ import {
   generateItineraryWithGemini,
   healItineraryWithGemini,
 } from '@/services/gemini';
-import {
-  DEFAULT_BACKEND_URL,
-  resolveBackendUrl,
-} from '@/services/apiConfig';
 import { getSecureApiKey } from '@/utils/storage';
 import {
   GenerateItineraryPayload,
@@ -33,122 +29,33 @@ export type HealResponse = {
 };
 
 /**
- * Call the Scout backend endpoint to generate a base itinerary.
- * If backend is offline/unreachable, generates directly via Gemini AI.
- * NEVER returns default fallback/canned listings.
+ * Generate a complete, dynamic base itinerary directly using built-in Gemini AI.
+ * Never checks or waits on a remote Vercel backend.
  */
 export async function apiGenerateItinerary(
-  payload: GenerateItineraryPayload,
-  backendUrl: string = DEFAULT_BACKEND_URL
+  payload: GenerateItineraryPayload
 ): Promise<GenerateResponse> {
   const resolvedApiKey =
     payload.apiKey?.trim() ||
     (await getSecureApiKey())?.trim() ||
     undefined;
 
-  const requestPayload: GenerateItineraryPayload = {
-    ...payload,
-    ...(resolvedApiKey ? { apiKey: resolvedApiKey } : {}),
-  };
-
-  const targetBackend = resolveBackendUrl(backendUrl);
-
-  // Attempt backend endpoint
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 35000);
-
-  try {
-    const response = await fetch(`${targetBackend}/api/itinerary/generate`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(requestPayload),
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeoutId);
-
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      throw new Error(data.error || `Server responded with ${response.status}`);
-    }
-
-    return data as GenerateResponse;
-  } catch (backendErr: any) {
-    clearTimeout(timeoutId);
-    console.warn(
-      `[Scout API] Backend at ${targetBackend} unavailable (${backendErr?.message || 'error'}). Generating real dynamic itinerary via Gemini AI...`
-    );
-
-    // Fall back to direct real Gemini AI generation (no canned mock listings)
-    try {
-      return await generateItineraryWithGemini(resolvedApiKey, payload);
-    } catch (aiErr: any) {
-      throw new Error(
-        `Failed to generate itinerary for "${payload.destination}": ${aiErr.message || backendErr.message}`
-      );
-    }
-  }
+  return await generateItineraryWithGemini(resolvedApiKey, payload);
 }
 
 /**
- * Call the Scout backend endpoint to heal an itinerary in real-time.
- * If backend is offline/unreachable, recalculates dynamically via Gemini AI.
+ * Heals an itinerary in real-time directly using built-in Gemini AI.
+ * Never checks or waits on a remote Vercel backend.
  */
 export async function apiHealItinerary(
   payload: HealItineraryPayload,
   currentItems: ItineraryItem[],
-  currentTrip: Trip,
-  backendUrl: string = DEFAULT_BACKEND_URL
+  currentTrip: Trip
 ): Promise<HealResponse> {
   const resolvedApiKey =
     payload.apiKey?.trim() ||
     (await getSecureApiKey())?.trim() ||
     undefined;
 
-  const requestPayload: HealItineraryPayload = {
-    ...payload,
-    ...(resolvedApiKey ? { apiKey: resolvedApiKey } : {}),
-  };
-
-  const targetBackend = resolveBackendUrl(backendUrl);
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 20000);
-
-  try {
-    const response = await fetch(`${targetBackend}/api/itinerary/heal`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(requestPayload),
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeoutId);
-
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      throw new Error(data.error || `Failed to heal itinerary (HTTP ${response.status})`);
-    }
-
-    return data as HealResponse;
-  } catch (backendErr: any) {
-    clearTimeout(timeoutId);
-    console.warn(
-      `[Scout API] Backend at ${targetBackend} unavailable (${backendErr?.message || 'error'}). Recalculating schedule dynamically via Gemini AI...`
-    );
-
-    try {
-      return await healItineraryWithGemini(resolvedApiKey, payload, currentItems, currentTrip);
-    } catch (aiErr: any) {
-      throw new Error(
-        `Failed to recalculate itinerary: ${aiErr.message || backendErr.message}`
-      );
-    }
-  }
+  return await healItineraryWithGemini(resolvedApiKey, payload, currentItems, currentTrip);
 }

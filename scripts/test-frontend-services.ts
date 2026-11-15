@@ -1,7 +1,6 @@
 // Polyfill React Native globals for Node test environment
 (global as any).__DEV__ = true;
 
-import http from 'http';
 import { apiGenerateItinerary, apiHealItinerary } from '@/services/itineraryApi';
 import {
   buildAdvisoryUrl,
@@ -10,8 +9,19 @@ import {
   findAdvisoryForDestination,
   fetchCountryAdvisory,
 } from '@/services/advisoryApi';
-import { buildTripContextPrompt } from '@/services/gemini';
+import { buildTripContextPrompt, getResolvedKey, normalizeHotelItem } from '@/services/gemini';
 import { calculateNights, formatDisplayDate, toISODateString } from '@/utils/date';
+import {
+  deleteItineraryData,
+  deleteSecureApiKey,
+  deleteTravelData,
+  getItineraryData,
+  getSecureApiKey,
+  getTravelData,
+  saveItineraryData,
+  saveSecureApiKey,
+  saveTravelData,
+} from '@/utils/storage';
 
 const assert = {
   ok(value: unknown, message?: string) {
@@ -86,152 +96,193 @@ async function runAll() {
 
   console.log('\n--- 2. Testing Frontend Itinerary API Service ---');
 
-  // Spin up an in-process mock backend to test client contract without consuming AI rate limits
-  const mockServerPort = 9876;
-  const mockServerUrl = `http://127.0.0.1:${mockServerPort}`;
+  const originalFetch = global.fetch;
+  const mockApiKey = 'mock-gemini-key-frontend-tests';
+  await saveSecureApiKey(mockApiKey);
 
-  const mockServer = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (chunk) => {
-      body += chunk;
-    });
-    req.on('end', () => {
-      res.setHeader('Content-Type', 'application/json');
+  (global as any).fetch = async (url: string | URL | Request, init?: any) => {
+    const urlStr = typeof url === 'string' ? url : (url as any).url || url.toString();
+    if (urlStr.includes('generativelanguage.googleapis.com')) {
+      const bodyObj = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      const prompt = bodyObj.contents?.[0]?.parts?.[0]?.text || '';
 
-      if (req.url === '/api/itinerary/generate') {
-        const payload = JSON.parse(body || '{}');
-        const start = new Date(payload.planned_trip_dates?.startDate || '2025-05-10');
-        const end = new Date(payload.planned_trip_dates?.endDate || '2025-05-13');
-        const totalDays = Math.max(1, Math.ceil(Math.abs(end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
-        const pacing = payload.preferences?.pacing || 'moderate';
+      if (prompt.includes('expert travel itinerary planner') || prompt.includes('itinerary for')) {
+        const destMatch = prompt.match(/itinerary for "([^"]+)"/i);
+        const destination = destMatch ? destMatch[1] : 'Destination';
+        const docMatch = prompt.match(/Document ID \(TripAdvisor reference\):\s*"([^"]+)"/i);
+        const documentId = docMatch && docMatch[1] !== 'unspecified' ? docMatch[1] : null;
+        const daysMatch = prompt.match(/Travel Dates:.*\((\d+) days\)/i) || prompt.match(/(\d+)-day/i);
+        const totalDays = daysMatch ? parseInt(daysMatch[1], 10) : 3;
+        const pacingMatch = prompt.match(/Pacing:\s*(\w+)/i);
+        const pacing = pacingMatch ? pacingMatch[1] : 'moderate';
+        const arrivalMatch = prompt.match(/Arrival Time on Day 1:\s*([0-9:]+)/i);
+        const arrivalTime = arrivalMatch ? arrivalMatch[1] : '14:00';
+        const departureMatch = prompt.match(/Departure Hour on Day \d+ \(Final Day\):\s*([0-9:]+)/i);
+        const departureTime = departureMatch ? departureMatch[1] : '11:00';
+
         const itemsPerDay = pacing === 'relaxed' ? 2 : pacing === 'intense' ? 5 : 3;
-
         const items: any[] = [];
+
         for (let d = 1; d <= totalDays; d++) {
           for (let i = 0; i < itemsPerDay; i++) {
+            let startH = 9 + i * 2;
+            let endH = 11 + i * 2;
+            if (d === 1) {
+              const [arrH] = arrivalTime.split(':').map(Number);
+              startH = Math.max(startH, (arrH || 14) + 1 + i * 2);
+              endH = startH + 2;
+            }
+            if (d === totalDays) {
+              const [depH] = departureTime.split(':').map(Number);
+              if (depH && depH <= 12) {
+                startH = 7 + i;
+                endH = startH + 1;
+              }
+            }
+            const startTime = `${String(Math.min(22, startH)).padStart(2, '0')}:00`;
+            const endTime = `${String(Math.min(23, endH)).padStart(2, '0')}:00`;
+
+            let title = `Day ${d} Sight ${i + 1} (${destination})`;
+            let placeName = `Landmark ${d}-${i} in ${destination}`;
+            let description = `Iconic visit to ${placeName}.`;
+            let category = 'sightseeing';
+
+            if (destination.includes('Tokyo')) {
+              if (d === 1 && i === 0) {
+                title = 'Explore Sensō-ji Temple';
+                placeName = 'Sensō-ji Temple';
+                description = 'Historic Buddhist temple in Asakusa.';
+              } else if (d === 1 && i === 1) {
+                title = 'Experience Shibuya Crossing';
+                placeName = 'Shibuya Crossing';
+                description = 'World-famous scramble crossing.';
+              }
+            } else if (destination.includes('HotelTest') && d === 1 && i === 0) {
+              // Simulate model guessing a hotel name
+              title = 'Check-in at London Hilton Hotel';
+              placeName = 'London Hilton Hotel';
+              description = 'Check in at the Hilton hotel and relax.';
+              category = 'lodging';
+            }
+
             items.push({
-              _id: `mock_item_${d}_${i}`,
-              tripId: 'mock_trip_123',
               dayNumber: d,
               orderIndex: i,
-              title: `Day ${d} Sight ${i + 1} (${payload.destination})`,
-              placeName: `Landmark ${d}-${i} in ${payload.destination}`,
-              address: `123 Main St, ${payload.destination}`,
-              category: 'sightseeing',
-              startTime: `${9 + i * 2}:00`,
-              endTime: `${11 + i * 2}:00`,
+              title,
+              placeName,
+              address: `123 Main St, ${destination}`,
+              category,
+              startTime,
+              endTime,
               durationMinutes: 120,
-              description: `Iconic visit to Senso-ji and Shibuya Crossing in ${payload.destination}.`,
-              location: { type: 'Point', coordinates: [139.6917, 35.6895] },
-              status: 'scheduled',
-              estimatedCost: { amount: 15, currency: 'USD' },
+              description,
+              cost: 15,
               notes: 'Curated without duplication.',
+              location: { type: 'Point', coordinates: [139.6917, 35.6895] },
             });
           }
         }
 
-        res.writeHead(200);
-        res.end(
-          JSON.stringify({
-            success: true,
-            trip: {
-              _id: 'mock_trip_123',
-              title: `${payload.destination} Explorer`,
-              destination: payload.destination,
-              documentId: payload.documentId || null,
-              destinationLocation: { type: 'Point', coordinates: [139.6917, 35.6895] },
-              startDate: payload.planned_trip_dates?.startDate,
-              endDate: payload.planned_trip_dates?.endDate,
-              arrivalTime: payload.arrivalTime || '14:00',
-              departureTime: payload.departureTime || '11:00',
-              status: 'planning',
-              preferences: payload.preferences,
-            },
-            itineraryItems: items,
-          })
-        );
-        return;
-      }
+        const candidateJson = JSON.stringify({
+          tripTitle: `${destination} Explorer`,
+          summary: `Curated trip to ${destination}.`,
+          destinationLocation: { type: 'Point', coordinates: [139.6917, 35.6895] },
+          itineraryItems: items,
+        });
 
-      if (req.url === '/api/itinerary/heal') {
-        const payload = JSON.parse(body || '{}');
-        res.writeHead(200);
-        res.end(
+        return new Response(
           JSON.stringify({
-            success: true,
-            healingSummary: 'Schedule recalculated from GPS location.',
-            trip: { _id: payload.tripId, title: 'Trip' },
-            skippedItem: { _id: payload.cannotAttendItemId, status: 'cannot_attend' },
-            itineraryItems: [
-              { _id: payload.cannotAttendItemId, status: 'cannot_attend' },
+            candidates: [
               {
-                _id: 'healed_item_1',
-                status: 'healed',
-                healingMeta: { isHealed: true, healingReason: 'Recalculated schedule' },
+                content: {
+                  parts: [{ text: candidateJson }],
+                },
               },
             ],
-          })
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
-        return;
       }
 
-      if (req.url?.startsWith('/api/destinations/advisory')) {
-        const urlObj = new URL(req.url, 'http://localhost');
-        const destination = urlObj.searchParams.get('destination') || '';
-        const match = findAdvisoryForDestination(destination);
-        if (match) {
-          res.writeHead(200);
-          res.end(
-            JSON.stringify({
-              success: true,
-              matched: true,
-              destination,
-              advisory: {
-                country: match.country,
-                advisoryUrl: match.advisoryUrl || match.advisory_url,
-                advisoryLevel: 2,
-                levelDescription: 'Level 2: Exercise Increased Caution',
-                badgeColor: 'amber',
-                summary: `Official travel advisory for ${match.country}.`,
-                alertAreas: ['Border regions'],
-                keyPrecautions: ['Maintain situational awareness'],
-                source: 'state_gov_html',
+      if (prompt.includes('expert government travel safety') || prompt.includes('Travel Advisories')) {
+        const countryMatch = prompt.match(/Advisory Country of Visit:\s*"([^"]+)"/i);
+        const country = countryMatch ? countryMatch[1] : 'France';
+        const urlMatch = prompt.match(/Official Advisory URL:\s*"([^"]+)"/i);
+        const advisoryUrl = urlMatch ? urlMatch[1] : `https://travel.state.gov/en/international-travel/travel-advisories/${country.toLowerCase()}.html`;
+
+        const candidateJson = JSON.stringify({
+          country,
+          advisoryUrl,
+          advisoryLevel: country === 'France' ? 2 : 1,
+          levelDescription: country === 'France' ? 'Level 2: Exercise Increased Caution' : 'Level 1: Exercise Normal Precautions',
+          badgeColor: country === 'France' ? 'amber' : 'green',
+          summary: `Official travel advisory for ${country}.`,
+          alertAreas: ['Border regions'],
+          keyPrecautions: ['Maintain situational awareness'],
+          source: 'state_gov_catalog',
+        });
+
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: candidateJson }],
+                },
               },
-            })
-          );
-        } else {
-          res.writeHead(200);
-          res.end(
-            JSON.stringify({
-              success: true,
-              matched: false,
-              destination,
-              advisory: null,
-            })
-          );
-        }
-        return;
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
       }
+    }
 
-      res.writeHead(404);
-      res.end(JSON.stringify({ error: 'Not found' }));
-    });
-  });
-
-  await new Promise<void>((resolve) => mockServer.listen(mockServerPort, '127.0.0.1', () => resolve()));
+    return originalFetch(url, init);
+  };
 
   try {
     let generatedTrip: any = null;
     let generatedItems: any = null;
 
+    test('normalizeHotelItem normalizes guessed hotel names to Hotel and keeps category lodging', () => {
+      const lodgingItem = normalizeHotelItem({
+        title: 'Check-in at Tokyo Marriott Hotel',
+        placeName: 'Tokyo Marriott Hotel',
+        address: '4-7-36 Kitashinagawa, Shinagawa City, Tokyo',
+        category: 'lodging',
+        description: 'Check in at the Marriott Hotel and unpack bags.',
+      });
+      assert.strictEqual(lodgingItem.placeName, 'Hotel');
+      assert.strictEqual(lodgingItem.title, 'Hotel Check-in');
+      assert.strictEqual(lodgingItem.address, 'Hotel');
+      assert.strictEqual(lodgingItem.category, 'lodging');
+
+      const checkoutItem = normalizeHotelItem({
+        title: 'Check-out from Hilton Paris Opera',
+        placeName: 'Hilton Paris Opera',
+        address: '108 Rue Saint-Lazare, Paris',
+        category: 'lodging',
+      });
+      assert.strictEqual(checkoutItem.placeName, 'Hotel');
+      assert.strictEqual(checkoutItem.title, 'Hotel Check-out');
+      assert.strictEqual(checkoutItem.address, 'Hotel');
+
+      // Non-hotel activity must NOT be modified
+      const landmark = normalizeHotelItem({
+        title: 'Visit Senso-ji Temple',
+        placeName: 'Senso-ji Temple',
+        address: 'Asakusa, Tokyo',
+        category: 'sightseeing',
+      });
+      assert.strictEqual(landmark.placeName, 'Senso-ji Temple');
+      assert.strictEqual(landmark.title, 'Visit Senso-ji Temple');
+    });
+
     await testAsync('apiGenerateItinerary returns structured trip and itinerary items', async () => {
-      const res = await apiGenerateItinerary(
-        {
-          destination: 'Tokyo, Japan',
-          planned_trip_dates: { startDate: '2025-05-10', endDate: '2025-05-13' },
-        },
-        mockServerUrl
-      );
+      const res = await apiGenerateItinerary({
+        destination: 'Tokyo, Japan',
+        planned_trip_dates: { startDate: '2025-05-10', endDate: '2025-05-13' },
+      });
 
       assert.strictEqual(res.success, true);
       assert.ok(res.trip, 'Expected trip object');
@@ -265,8 +316,7 @@ async function runAll() {
           reason: 'Museum closed unexpectedly',
         },
         generatedItems,
-        generatedTrip,
-        mockServerUrl
+        generatedTrip
       );
 
       assert.strictEqual(healRes.success, true);
@@ -282,14 +332,11 @@ async function runAll() {
     });
 
     await testAsync('apiGenerateItinerary generates correct number of days for multi-day trips', async () => {
-      const res = await apiGenerateItinerary(
-        {
-          destination: 'Paris, France',
-          planned_trip_dates: { startDate: '2025-06-01', endDate: '2025-06-06' }, // 5 days
-          preferences: { pacing: 'moderate' },
-        },
-        mockServerUrl
-      );
+      const res = await apiGenerateItinerary({
+        destination: 'Paris, France',
+        planned_trip_dates: { startDate: '2025-06-01', endDate: '2025-06-06' }, // 5 days
+        preferences: { pacing: 'moderate' },
+      });
 
       assert.strictEqual(res.success, true);
       const dayNumbers = new Set(res.itineraryItems.map((i) => i.dayNumber));
@@ -300,38 +347,29 @@ async function runAll() {
     });
 
     await testAsync('apiGenerateItinerary respects pacing (relaxed vs intense)', async () => {
-      const relaxedRes = await apiGenerateItinerary(
-        {
-          destination: 'Rome, Italy',
-          planned_trip_dates: { startDate: '2025-07-01', endDate: '2025-07-03' }, // 2 days
-          preferences: { pacing: 'relaxed' },
-        },
-        mockServerUrl
-      );
+      const relaxedRes = await apiGenerateItinerary({
+        destination: 'Rome, Italy',
+        planned_trip_dates: { startDate: '2025-07-01', endDate: '2025-07-03' }, // 2 days
+        preferences: { pacing: 'relaxed' },
+      });
       const day1Relaxed = relaxedRes.itineraryItems.filter((i) => i.dayNumber === 1);
       assert.strictEqual(day1Relaxed.length, 2, 'Relaxed pacing should have 2 items per day');
 
-      const intenseRes = await apiGenerateItinerary(
-        {
-          destination: 'Rome, Italy',
-          planned_trip_dates: { startDate: '2025-07-01', endDate: '2025-07-03' }, // 2 days
-          preferences: { pacing: 'intense' },
-        },
-        mockServerUrl
-      );
+      const intenseRes = await apiGenerateItinerary({
+        destination: 'Rome, Italy',
+        planned_trip_dates: { startDate: '2025-07-01', endDate: '2025-07-03' }, // 2 days
+        preferences: { pacing: 'intense' },
+      });
       const day1Intense = intenseRes.itineraryItems.filter((i) => i.dayNumber === 1);
       assert.strictEqual(day1Intense.length, 5, 'Intense pacing should have 5 items per day');
     });
 
     await testAsync('apiGenerateItinerary guarantees zero duplicate titles or places across all days', async () => {
-      const res = await apiGenerateItinerary(
-        {
-          destination: 'Tokyo, Japan',
-          planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-08' }, // 7 days
-          preferences: { pacing: 'moderate' },
-        },
-        mockServerUrl
-      );
+      const res = await apiGenerateItinerary({
+        destination: 'Tokyo, Japan',
+        planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-08' }, // 7 days
+        preferences: { pacing: 'moderate' },
+      });
 
       const titles = res.itineraryItems.map((i) => i.title.toLowerCase().trim());
       const places = res.itineraryItems.map((i) => i.placeName.toLowerCase().trim());
@@ -343,14 +381,11 @@ async function runAll() {
     });
 
     await testAsync('apiGenerateItinerary includes major iconic landmarks for destination', async () => {
-      const res = await apiGenerateItinerary(
-        {
-          destination: 'Tokyo, Japan',
-          planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-05' }, // 4 days
-          preferences: { pacing: 'moderate' },
-        },
-        mockServerUrl
-      );
+      const res = await apiGenerateItinerary({
+        destination: 'Tokyo, Japan',
+        planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-05' }, // 4 days
+        preferences: { pacing: 'moderate' },
+      });
 
       const allText = res.itineraryItems
         .map((i) => `${i.title} ${i.placeName} ${i.description}`)
@@ -358,6 +393,19 @@ async function runAll() {
         .toLowerCase();
 
       assert.ok(allText.includes('senso-ji') || allText.includes('shibuya'), 'Expected landmark details');
+    });
+
+    await testAsync('apiGenerateItinerary sanitizes guessed hotel names to Hotel', async () => {
+      const res = await apiGenerateItinerary({
+        destination: 'London, UK (HotelTest)',
+        planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-03' },
+      });
+
+      const hotelItem = res.itineraryItems.find((i) => i.category === 'lodging');
+      assert.ok(hotelItem, 'Expected lodging item');
+      assert.strictEqual(hotelItem.placeName, 'Hotel');
+      assert.strictEqual(hotelItem.title, 'Hotel Check-in');
+      assert.strictEqual(hotelItem.address, 'Hotel');
     });
 
     await testAsync('fetchTripAdvisorTypeAhead formats query with %20 and returns document_id', async () => {
@@ -374,31 +422,25 @@ async function runAll() {
     });
 
     await testAsync('apiGenerateItinerary preserves documentId in generated trip', async () => {
-      const res = await apiGenerateItinerary(
-        {
-          destination: 'Kyoto, Japan',
-          documentId: 'geo:298564',
-          planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-03' },
-          preferences: { pacing: 'moderate' },
-        },
-        mockServerUrl
-      );
+      const res = await apiGenerateItinerary({
+        destination: 'Kyoto, Japan',
+        documentId: 'geo:298564',
+        planned_trip_dates: { startDate: '2025-08-01', endDate: '2025-08-03' },
+        preferences: { pacing: 'moderate' },
+      });
 
       assert.strictEqual(res.success, true);
       assert.strictEqual(res.trip.documentId, 'geo:298564');
     });
 
     await testAsync('apiGenerateItinerary preserves arrivalTime and departureTime for accurate scheduling', async () => {
-      const res = await apiGenerateItinerary(
-        {
-          destination: 'Barcelona, Spain',
-          planned_trip_dates: { startDate: '2025-09-10', endDate: '2025-09-14' },
-          arrivalTime: '16:30',
-          departureTime: '10:00',
-          preferences: { pacing: 'moderate' },
-        },
-        mockServerUrl
-      );
+      const res = await apiGenerateItinerary({
+        destination: 'Barcelona, Spain',
+        planned_trip_dates: { startDate: '2025-09-10', endDate: '2025-09-14' },
+        arrivalTime: '16:30',
+        departureTime: '10:00',
+        preferences: { pacing: 'moderate' },
+      });
 
       assert.strictEqual(res.success, true);
       assert.strictEqual(res.trip.arrivalTime, '16:30');
@@ -461,8 +503,8 @@ async function runAll() {
       assert.strictEqual(emptyMatch, null);
     });
 
-    await testAsync('fetchCountryAdvisory retrieves advisory from backend for valid destinations', async () => {
-      const advisory = await fetchCountryAdvisory('Paris, France', undefined, mockServerUrl);
+    await testAsync('fetchCountryAdvisory retrieves advisory directly via built-in Gemini extraction for valid destinations', async () => {
+      const advisory = await fetchCountryAdvisory('Paris, France');
       assert.ok(advisory);
       assert.strictEqual(advisory.country, 'France');
       assert.strictEqual(advisory.advisoryLevel, 2);
@@ -471,27 +513,15 @@ async function runAll() {
     });
 
     await testAsync('fetchCountryAdvisory returns null for empty or invalid destinations', async () => {
-      const advisory = await fetchCountryAdvisory('', undefined, mockServerUrl);
+      const advisory = await fetchCountryAdvisory('');
       assert.strictEqual(advisory, null);
     });
   } finally {
-    mockServer.close();
+    (global as any).fetch = originalFetch;
+    await deleteSecureApiKey();
   }
 
   console.log('\n--- 3. Testing Itinerary Persistence & Storage Operations ---');
-
-  const {
-    saveItineraryData,
-    getItineraryData,
-    deleteItineraryData,
-    saveTravelData,
-    getTravelData,
-    deleteTravelData,
-    saveSecureApiKey,
-    getSecureApiKey,
-    deleteSecureApiKey,
-  } = await import('../src/utils/storage.js');
-  const { getResolvedKey } = await import('../src/services/gemini.js');
 
   await testAsync('saveItineraryData persists trip, items, and healing summary', async () => {
     const mockTrip = {

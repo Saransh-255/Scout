@@ -1,4 +1,3 @@
-import { DEFAULT_BACKEND_URL, resolveBackendUrl } from '@/services/apiConfig';
 import { requestGeminiJson } from '@/services/gemini';
 import { TravelAdvisory } from '@/types/itinerary';
 import { getSecureApiKey } from '@/utils/storage';
@@ -409,45 +408,22 @@ Return ONLY a valid JSON object matching this schema:
 }
 
 /**
- * Fetches the official travel advisory for a destination.
- * Checks backend endpoint /api/destinations/advisory first.
- * Falls back to client-side extraction using Gemini 3.5 Flash-Lite if backend is unavailable.
+ * Fetches the official travel advisory for a destination directly using built-in Gemini extraction.
+ * Never checks or waits on a remote Vercel backend.
  */
 export async function fetchCountryAdvisory(
   destination: string,
-  apiKey?: string,
-  backendUrl: string = DEFAULT_BACKEND_URL
+  apiKey?: string
 ): Promise<TravelAdvisory | null> {
   const match = findAdvisoryForDestination(destination);
   if (!match) return null;
 
   const resolvedApiKey = apiKey?.trim() || (await getSecureApiKey())?.trim();
 
-  const targetBackend = resolveBackendUrl(backendUrl);
-  const endpoint = `${targetBackend}/api/destinations/advisory?destination=${encodeURIComponent(
-    destination
-  )}${resolvedApiKey ? `&apiKey=${encodeURIComponent(resolvedApiKey)}` : ''}`;
-
-  try {
-    const res = await fetch(endpoint, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(10000),
-    });
-
-    const data = await res.json();
-    if (res.ok && data.success && data.advisory) {
-      return data.advisory as TravelAdvisory;
-    }
-  } catch (err: any) {
-    console.warn(`[Advisory API] Backend fetch failed (${err.message}). Using client-side Gemini extraction...`);
-  }
-
-  // Fallback to client-side extraction using Gemini 3.5 Flash-Lite
   try {
     return await extractAdvisoryViaClientGemini(match, resolvedApiKey);
   } catch (clientErr: any) {
-    console.error(`[Advisory API] Client-side extraction error:`, clientErr);
+    console.error(`[Advisory API] Built-in extraction error:`, clientErr);
     return null;
   }
 }
