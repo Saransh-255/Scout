@@ -184,29 +184,67 @@ async function deleteGeneralItem(key: string): Promise<void> {
   }
 }
 
-// ── API Key Operations ────────────────────────────────────────────────────────
+// ── API Key Operations (Local Storage / Secure Store) ─────────────────────────
 
 /**
- * Securely stores the API key on the device.
- * Uses iOS Keychain / Android Keystore, with fallback to localStorage on web.
+ * Stores the Gemini API key in local storage / secure storage on the device.
+ * Uses iOS Keychain / Android Keystore, with localStorage on web and AsyncStorage fallback.
  */
 export async function saveSecureApiKey(key: string): Promise<void> {
-  await secureSet(API_KEY_STORAGE_KEY, key.trim());
+  const trimmed = key.trim();
+  try {
+    await secureSet(API_KEY_STORAGE_KEY, trimmed);
+  } catch (err) {
+    console.warn('[Storage] secureSet failed for API key:', err);
+  }
+  try {
+    await setGeneralItem(API_KEY_STORAGE_KEY, trimmed);
+  } catch (err) {
+    console.warn('[Storage] setGeneralItem failed for API key:', err);
+  }
 }
 
 /**
- * Retrieves the stored API key, or null if not found.
+ * Retrieves the stored Gemini API key from local storage, or null if not found.
+ * Checks secure storage first, followed by general local storage.
  */
 export async function getSecureApiKey(): Promise<string | null> {
-  return secureGet(API_KEY_STORAGE_KEY);
+  try {
+    const secureVal = await secureGet(API_KEY_STORAGE_KEY);
+    if (secureVal && secureVal.trim().length > 0) {
+      return secureVal.trim();
+    }
+  } catch (err) {
+    console.warn('[Storage] secureGet failed for API key:', err);
+  }
+
+  try {
+    const generalVal = await getGeneralItem(API_KEY_STORAGE_KEY);
+    if (generalVal && generalVal.trim().length > 0) {
+      return generalVal.trim();
+    }
+  } catch (err) {
+    console.warn('[Storage] getGeneralItem failed for API key:', err);
+  }
+
+  return null;
 }
 
 /**
- * Deletes the stored API key.
+ * Deletes the stored Gemini API key from all local storage mechanisms.
  */
 export async function deleteSecureApiKey(): Promise<void> {
-  await secureDelete(API_KEY_STORAGE_KEY);
+  try {
+    await secureDelete(API_KEY_STORAGE_KEY);
+  } catch {}
+  try {
+    await deleteGeneralItem(API_KEY_STORAGE_KEY);
+  } catch {}
 }
+
+export const saveStoredApiKey = saveSecureApiKey;
+export const getStoredApiKey = getSecureApiKey;
+export const deleteStoredApiKey = deleteSecureApiKey;
 
 // ── Travel Data Operations ────────────────────────────────────────────────────
 

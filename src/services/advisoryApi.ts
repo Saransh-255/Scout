@@ -1,6 +1,7 @@
 import { DEFAULT_BACKEND_URL, resolveBackendUrl } from '@/services/apiConfig';
 import { requestGeminiJson } from '@/services/gemini';
 import { TravelAdvisory } from '@/types/itinerary';
+import { getSecureApiKey } from '@/utils/storage';
 
 export interface CountryAdvisoryMeta {
   country: string;
@@ -328,7 +329,7 @@ async function extractAdvisoryViaClientGemini(
 ): Promise<TravelAdvisory> {
   const resolvedKey =
     apiKey?.trim() ||
-    (process.env.EXPO_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+    (await getSecureApiKey())?.trim();
 
   const targetUrl = meta.advisoryUrl || meta.advisory_url;
 
@@ -420,10 +421,12 @@ export async function fetchCountryAdvisory(
   const match = findAdvisoryForDestination(destination);
   if (!match) return null;
 
+  const resolvedApiKey = apiKey?.trim() || (await getSecureApiKey())?.trim();
+
   const targetBackend = resolveBackendUrl(backendUrl);
   const endpoint = `${targetBackend}/api/destinations/advisory?destination=${encodeURIComponent(
     destination
-  )}${apiKey ? `&apiKey=${encodeURIComponent(apiKey)}` : ''}`;
+  )}${resolvedApiKey ? `&apiKey=${encodeURIComponent(resolvedApiKey)}` : ''}`;
 
   try {
     const res = await fetch(endpoint, {
@@ -442,7 +445,7 @@ export async function fetchCountryAdvisory(
 
   // Fallback to client-side extraction using Gemini 3.5 Flash-Lite
   try {
-    return await extractAdvisoryViaClientGemini(match, apiKey);
+    return await extractAdvisoryViaClientGemini(match, resolvedApiKey);
   } catch (clientErr: any) {
     console.error(`[Advisory API] Client-side extraction error:`, clientErr);
     return null;

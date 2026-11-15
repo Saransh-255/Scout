@@ -487,7 +487,11 @@ async function runAll() {
     saveTravelData,
     getTravelData,
     deleteTravelData,
+    saveSecureApiKey,
+    getSecureApiKey,
+    deleteSecureApiKey,
   } = await import('../src/utils/storage.js');
+  const { getResolvedKey } = await import('../src/services/gemini.js');
 
   await testAsync('saveItineraryData persists trip, items, and healing summary', async () => {
     const mockTrip = {
@@ -599,6 +603,26 @@ async function runAll() {
     await deleteTravelData();
     const afterDelete = await getTravelData();
     assert.strictEqual(afterDelete, null, 'Expected travel data to be null after deletion');
+  });
+
+  await testAsync('saveSecureApiKey and getSecureApiKey persist and retrieve Gemini token from local storage', async () => {
+    const testKey = 'test-gemini-token-local-storage-12345';
+    await saveSecureApiKey(testKey);
+
+    const retrieved = await getSecureApiKey();
+    assert.strictEqual(retrieved, testKey, 'Expected API key to be retrieved from local storage');
+
+    // Test getResolvedKey checks local storage without .env variables
+    const resolved = await getResolvedKey();
+    assert.strictEqual(resolved, testKey, 'Expected getResolvedKey to return stored key from local storage');
+
+    // Test explicit key overrides local storage
+    const explicitResolved = await getResolvedKey('explicit-override-key');
+    assert.strictEqual(explicitResolved, 'explicit-override-key', 'Expected explicit key to override local storage');
+
+    await deleteSecureApiKey();
+    const afterDelete = await getSecureApiKey();
+    assert.strictEqual(afterDelete, null, 'Expected API key to be null after deletion from local storage');
   });
 
   console.log('\n--- 4. Testing Date Tracking & Live Schedule Utilities ---');

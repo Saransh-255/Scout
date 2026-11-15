@@ -6,6 +6,7 @@ import {
   DEFAULT_BACKEND_URL,
   resolveBackendUrl,
 } from '@/services/apiConfig';
+import { getSecureApiKey } from '@/utils/storage';
 import {
   GenerateItineraryPayload,
   HealItineraryPayload,
@@ -42,7 +43,7 @@ export async function apiGenerateItinerary(
 ): Promise<GenerateResponse> {
   const resolvedApiKey =
     payload.apiKey?.trim() ||
-    (process.env.EXPO_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim() ||
+    (await getSecureApiKey())?.trim() ||
     undefined;
 
   const requestPayload: GenerateItineraryPayload = {
@@ -104,7 +105,7 @@ export async function apiHealItinerary(
 ): Promise<HealResponse> {
   const resolvedApiKey =
     payload.apiKey?.trim() ||
-    (process.env.EXPO_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim() ||
+    (await getSecureApiKey())?.trim() ||
     undefined;
 
   const requestPayload: HealItineraryPayload = {

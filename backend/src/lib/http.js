@@ -36,3 +36,4 @@ export function methodNotAllowed(res, allowed = ['GET']) {
     error: `Method Not Allowed. Allowed methods: ${allowed.join(', ')}`,
   });
 }
+

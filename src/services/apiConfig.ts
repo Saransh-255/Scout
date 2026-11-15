@@ -19,3 +19,4 @@ export function resolveBackendUrl(url: string = DEFAULT_BACKEND_URL): string {
   }
   return url;
 }
+

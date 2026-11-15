@@ -7,6 +7,7 @@ import {
 } from '@/types/itinerary';
 import { TravelData } from '@/types/travel';
 import { parseTimeToMinutes } from '@/utils/date';
+import { getSecureApiKey } from '@/utils/storage';
 import { fetchCountryAdvisory } from '@/services/advisoryApi';
 
 export const CANDIDATE_MODELS = [
@@ -21,13 +22,15 @@ export const CANDIDATE_MODELS = [
 
 export const API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-export function getResolvedKey(explicitKey?: string): string {
-  const key =
-    explicitKey?.trim() ||
-    (process.env.EXPO_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+export async function getResolvedKey(explicitKey?: string): Promise<string> {
+  const explicit = explicitKey?.trim();
+  if (explicit) return explicit;
+
+  const storedKey = await getSecureApiKey();
+  const key = storedKey?.trim();
   if (!key) {
     throw new Error(
-      'Gemini API key is required. Please provide an API key in setup or configure EXPO_PUBLIC_GEMINI_API_KEY.'
+      'Gemini API key is required. Please provide an API key in setup.'
     );
   }
   return key;
@@ -181,7 +184,7 @@ export async function analyzeImageWithGemini(
   userPrompt = '',
   tripContext?: ActiveTripContext | null
 ): Promise<string> {
-  const resolvedKey = getResolvedKey(apiKey);
+  const resolvedKey = await getResolvedKey(apiKey);
   const promptText = buildTripContextPrompt(userPrompt, tripContext);
   const cleanBase64 = base64Image.replace(/^data:image\/[a-zA-Z]+;base64,/, '').trim();
 
@@ -220,7 +223,7 @@ export async function sendChatMessage(
   messages: Message[],
   travelData?: TravelData | null
 ): Promise<string> {
-  const resolvedKey = getResolvedKey(apiKey);
+  const resolvedKey = await getResolvedKey(apiKey);
 
   const systemInstruction = travelData?.destination
     ? {
@@ -254,7 +257,7 @@ export async function generateItineraryWithGemini(
   apiKey: string | undefined,
   payload: GenerateItineraryPayload
 ): Promise<{ success: boolean; message: string; trip: Trip; itineraryItems: ItineraryItem[] }> {
-  const resolvedKey = getResolvedKey(apiKey);
+  const resolvedKey = await getResolvedKey(apiKey);
   const destination = payload.destination.trim();
   const startDate = payload.planned_trip_dates?.startDate || payload.startDate || new Date().toISOString().split('T')[0];
   const endDate = payload.planned_trip_dates?.endDate || payload.endDate || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
