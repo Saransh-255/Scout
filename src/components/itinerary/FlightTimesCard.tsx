@@ -31,6 +31,66 @@ const DEPARTURE_PRESETS = [
   { label: '🌙 Night', time: '21:30' },
 ];
 
+type TimePickerSectionProps = {
+  label: string;
+  value: string;
+  onChange: (val: string) => void;
+  presets: Array<{ label: string; time: string }>;
+  placeholder: string;
+  disabled?: boolean;
+};
+
+function TimePickerSection({
+  label,
+  value,
+  onChange,
+  presets,
+  placeholder,
+  disabled = false,
+}: TimePickerSectionProps) {
+  return (
+    <View style={styles.timeSection}>
+      <View style={styles.timeLabelRow}>
+        <Text style={styles.timeLabel}>{label}</Text>
+        <View style={styles.timeInputWrapper}>
+          <TextInput
+            style={styles.timeInput}
+            value={value}
+            onChangeText={onChange}
+            placeholder={placeholder}
+            placeholderTextColor="#94a3b8"
+            editable={!disabled}
+            maxLength={5}
+          />
+        </View>
+      </View>
+
+      <View style={styles.chipsRow}>
+        {presets.map((preset) => {
+          const isSelected = value.trim() === preset.time;
+          return (
+            <TouchableOpacity
+              key={preset.time}
+              style={[styles.presetChip, isSelected && styles.presetChipSelected]}
+              onPress={() => onChange(preset.time)}
+              disabled={disabled}
+            >
+              <Text
+                style={[
+                  styles.presetChipText,
+                  isSelected && styles.presetChipTextSelected,
+                ]}
+              >
+                {preset.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 export function FlightTimesCard({
   arrivalTime,
   departureTime,
@@ -48,91 +108,25 @@ export function FlightTimesCard({
         Day 1 only schedules activities after you arrive. Your departure day wraps up with buffer for transit.
       </Text>
 
-      {/* Arrival Time Block */}
-      <View style={styles.timeSection}>
-        <View style={styles.timeLabelRow}>
-          <Text style={styles.timeLabel}>🛬 Day 1 Arrival Time</Text>
-          <View style={styles.timeInputWrapper}>
-            <TextInput
-              style={styles.timeInput}
-              value={arrivalTime}
-              onChangeText={onChangeArrivalTime}
-              placeholder="14:00"
-              placeholderTextColor="#94a3b8"
-              editable={!disabled}
-              maxLength={5}
-            />
-          </View>
-        </View>
-
-        {/* Preset Chips */}
-        <View style={styles.chipsRow}>
-          {ARRIVAL_PRESETS.map((preset) => {
-            const isSelected = arrivalTime.trim() === preset.time;
-            return (
-              <TouchableOpacity
-                key={preset.time}
-                style={[styles.presetChip, isSelected && styles.presetChipSelected]}
-                onPress={() => onChangeArrivalTime(preset.time)}
-                disabled={disabled}
-              >
-                <Text
-                  style={[
-                    styles.presetChipText,
-                    isSelected && styles.presetChipTextSelected,
-                  ]}
-                >
-                  {preset.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </View>
+      <TimePickerSection
+        label="🛬 Day 1 Arrival Time"
+        value={arrivalTime}
+        onChange={onChangeArrivalTime}
+        presets={ARRIVAL_PRESETS}
+        placeholder="14:00"
+        disabled={disabled}
+      />
 
       <View style={styles.divider} />
 
-      {/* Departure Time Block */}
-      <View style={styles.timeSection}>
-        <View style={styles.timeLabelRow}>
-          <Text style={styles.timeLabel}>🛫 Final Day Departure Hour</Text>
-          <View style={styles.timeInputWrapper}>
-            <TextInput
-              style={styles.timeInput}
-              value={departureTime}
-              onChangeText={onChangeDepartureTime}
-              placeholder="11:00"
-              placeholderTextColor="#94a3b8"
-              editable={!disabled}
-              maxLength={5}
-            />
-          </View>
-        </View>
-
-        {/* Preset Chips */}
-        <View style={styles.chipsRow}>
-          {DEPARTURE_PRESETS.map((preset) => {
-            const isSelected = departureTime.trim() === preset.time;
-            return (
-              <TouchableOpacity
-                key={preset.time}
-                style={[styles.presetChip, isSelected && styles.presetChipSelected]}
-                onPress={() => onChangeDepartureTime(preset.time)}
-                disabled={disabled}
-              >
-                <Text
-                  style={[
-                    styles.presetChipText,
-                    isSelected && styles.presetChipTextSelected,
-                  ]}
-                >
-                  {preset.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </View>
+      <TimePickerSection
+        label="🛫 Final Day Departure Hour"
+        value={departureTime}
+        onChange={onChangeDepartureTime}
+        presets={DEPARTURE_PRESETS}
+        placeholder="11:00"
+        disabled={disabled}
+      />
     </View>
   );
 }

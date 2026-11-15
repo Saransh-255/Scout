@@ -1,3 +1,5 @@
+import { handleCors } from '../../src/lib/http.js';
+
 /**
  * TripAdvisor TypeAhead Proxy & Destination Search Endpoint
  * GET /api/destinations/typeahead?query=...
@@ -32,17 +34,7 @@ const KNOWN_DESTINATIONS = [
 ];
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
-
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
+  if (handleCors(req, res, 'GET,OPTIONS')) return;
 
   const rawQuery = (req.query?.query || req.body?.query || '').toString().trim();
   if (!rawQuery) {

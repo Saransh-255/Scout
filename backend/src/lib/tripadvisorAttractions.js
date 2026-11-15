@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { generateJsonWithFallback } from './gemini.js';
 
 /**
  * Extracts numeric TripAdvisor Geo ID from various documentId formats
@@ -8,31 +8,6 @@ export function extractGeoId(documentId) {
   if (!documentId) return null;
   const match = String(documentId).match(/\d+/);
   return match ? match[0] : null;
-}
-
-/**
- * Robust JSON extraction from Gemini AI output
- */
-function parseJsonFromText(rawText) {
-  if (!rawText || typeof rawText !== 'string') {
-    throw new Error('Empty response received from AI model');
-  }
-  const clean = rawText
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-
-  try {
-    return JSON.parse(clean);
-  } catch {
-    const firstBrace = clean.indexOf('{');
-    const lastBrace = clean.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(clean.substring(firstBrace, lastBrace + 1));
-    }
-    throw new Error('Failed to parse valid JSON from AI response');
-  }
 }
 
 /**
@@ -87,12 +62,6 @@ export async function extractAttractionsWithGemini({
   isChallenge,
   apiKey,
 }) {
-  const key = apiKey || process.env.GEMINI_KEY || process.env.GEMINI_API_KEY;
-  if (!key) {
-    throw new Error('GEMINI_API_KEY is required to extract TripAdvisor listings');
-  }
-
-  const genAI = new GoogleGenerativeAI(key);
   const candidateModels = [
     'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
@@ -181,35 +150,21 @@ Return ONLY valid JSON matching this schema:
 `;
   }
 
-  let lastError = null;
-  for (const modelName of candidateModels) {
-    try {
-      const model = genAI.getGenerativeModel({
-        model: modelName,
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.2,
-        },
-      });
+  const parsed = await generateJsonWithFallback({
+    prompt,
+    apiKey,
+    candidateModels,
+    temperature: 0.2,
+    logTag: 'TripAdvisor Extraction',
+  });
 
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      const parsed = parseJsonFromText(response.text());
-
-      return {
-        geoId,
-        destination: destination || parsed.destination || '',
-        source: parsed.source || (isChallenge ? 'tripadvisor_catalog' : 'tripadvisor_html'),
-        challengeDetected: Boolean(isChallenge),
-        attractions: Array.isArray(parsed.attractions) ? parsed.attractions : [],
-      };
-    } catch (err) {
-      lastError = err;
-      console.warn(`[TripAdvisor Extraction] Model ${modelName} encountered: ${err.message}. Trying next candidate...`);
-    }
-  }
-
-  throw lastError || new Error('Failed to extract TripAdvisor attractions with Gemini Flash Lite');
+  return {
+    geoId,
+    destination: destination || parsed.destination || '',
+    source: parsed.source || (isChallenge ? 'tripadvisor_catalog' : 'tripadvisor_html'),
+    challengeDetected: Boolean(isChallenge),
+    attractions: Array.isArray(parsed.attractions) ? parsed.attractions : [],
+  };
 }
 
 /**

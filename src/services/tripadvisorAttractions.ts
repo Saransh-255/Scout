@@ -1,3 +1,5 @@
+import { DEFAULT_BACKEND_URL, resolveBackendUrl } from '@/services/apiConfig';
+
 export interface TripAdvisorAttraction {
   title: string;
   category: string;
@@ -17,20 +19,6 @@ export interface TripAdvisorAttractionsResponse {
   source?: string;
   attractions: TripAdvisorAttraction[];
   error?: string;
-}
-
-const DEFAULT_BACKEND_URL =
-  process.env.EXPO_PUBLIC_BACKEND_URL || 'http://localhost:3001';
-
-function resolveBackendUrl(url: string): string {
-  const isAndroid =
-    process.env.EXPO_OS === 'android' ||
-    (typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent));
-
-  if (isAndroid && (url.includes('localhost') || url.includes('127.0.0.1'))) {
-    return url.replace('localhost', '10.0.2.2').replace('127.0.0.1', '10.0.2.2');
-  }
-  return url;
 }
 
 export function extractGeoId(documentId: string | null | undefined): string | null {

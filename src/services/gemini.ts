@@ -9,7 +9,7 @@ import { TravelData } from '@/types/travel';
 import { parseTimeToMinutes } from '@/utils/date';
 import { fetchCountryAdvisory } from '@/services/advisoryApi';
 
-const CANDIDATE_MODELS = [
+export const CANDIDATE_MODELS = [
   process.env.EXPO_PUBLIC_GEMINI_MODEL,
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
@@ -19,9 +19,9 @@ const CANDIDATE_MODELS = [
   'gemini-flash-latest',
 ].filter(Boolean) as string[];
 
-const API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+export const API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-function getResolvedKey(explicitKey?: string): string {
+export function getResolvedKey(explicitKey?: string): string {
   const key =
     explicitKey?.trim() ||
     (process.env.EXPO_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
@@ -33,7 +33,7 @@ function getResolvedKey(explicitKey?: string): string {
   return key;
 }
 
-function parseJsonFromText(rawText: string): any {
+export function parseJsonFromText(rawText: string): any {
   if (!rawText || typeof rawText !== 'string') {
     throw new Error('Empty response received from AI model');
   }
@@ -53,6 +53,69 @@ function parseJsonFromText(rawText: string): any {
     }
     throw new Error('Failed to parse valid JSON from AI response');
   }
+}
+
+/**
+ * Shared helper to send content generation requests to Gemini with fallback across candidate models.
+ */
+export async function requestGeminiContent(
+  apiKey: string,
+  body: Record<string, any>,
+  candidateModels: string[] = CANDIDATE_MODELS,
+  tag = 'Scout AI'
+): Promise<string> {
+  let lastError: any = null;
+  for (const model of candidateModels) {
+    try {
+      const endpoint = `${API_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error?.message || `HTTP ${response.status}`);
+      }
+
+      const candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (candidateText !== undefined && candidateText !== null) {
+        return candidateText;
+      }
+    } catch (err: any) {
+      lastError = err;
+      console.warn(`[${tag}] Model ${model} encountered: ${err.message}. Trying next candidate...`);
+    }
+  }
+
+  throw lastError || new Error(`[${tag}] Failed to get response from Gemini AI`);
+}
+
+/**
+ * Shared helper to request structured JSON from Gemini with fallback across candidate models.
+ */
+export async function requestGeminiJson<T = any>(
+  apiKey: string,
+  prompt: string,
+  candidateModels: string[] = CANDIDATE_MODELS,
+  tag = 'Scout AI',
+  temperature = 0.2
+): Promise<T> {
+  const rawText = await requestGeminiContent(
+    apiKey,
+    {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature,
+      },
+    },
+    candidateModels,
+    tag
+  );
+
+  return parseJsonFromText(rawText) as T;
 }
 
 /**
@@ -149,32 +212,7 @@ export async function analyzeImageWithGemini(
     ],
   };
 
-  let lastError: any = null;
-  for (const model of CANDIDATE_MODELS) {
-    try {
-      const endpoint = `${API_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(resolvedKey)}`;
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error?.message || `HTTP ${response.status}`);
-      }
-
-      const candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (candidateText) {
-        return candidateText;
-      }
-    } catch (err: any) {
-      lastError = err;
-      console.warn(`[Scout Vision] Model ${model} encountered: ${err.message}. Trying next candidate...`);
-    }
-  }
-
-  throw lastError || new Error('Failed to analyze image with Gemini');
+  return await requestGeminiContent(resolvedKey, payload, CANDIDATE_MODELS, 'Scout Vision');
 }
 
 export async function sendChatMessage(
@@ -206,32 +244,7 @@ export async function sendChatMessage(
     payload.systemInstruction = systemInstruction;
   }
 
-  let lastError: any = null;
-  for (const model of CANDIDATE_MODELS) {
-    try {
-      const endpoint = `${API_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(resolvedKey)}`;
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error?.message || `HTTP ${response.status}`);
-      }
-
-      const candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (candidateText) {
-        return candidateText;
-      }
-    } catch (err: any) {
-      lastError = err;
-      console.warn(`[Scout Chat] Model ${model} encountered: ${err.message}. Trying next candidate...`);
-    }
-  }
-
-  throw lastError || new Error('Failed to get response from Scout AI');
+  return await requestGeminiContent(resolvedKey, payload, CANDIDATE_MODELS, 'Scout Chat');
 }
 
 /**
@@ -313,174 +326,151 @@ Return ONLY a valid JSON object matching this schema:
 }
 `;
 
-  let lastError: any = null;
-  for (const model of CANDIDATE_MODELS) {
-    try {
-      const endpoint = `${API_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(resolvedKey)}`;
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.3,
-          },
-        }),
-      });
+  const parsed = await requestGeminiJson<any>(
+    resolvedKey,
+    prompt,
+    CANDIDATE_MODELS,
+    'Gemini Itinerary',
+    0.3
+  );
 
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error?.message || `HTTP ${response.status}`);
-      }
+  const cityCoords: [number, number] =
+    Array.isArray(parsed?.destinationLocation?.coordinates) &&
+    parsed.destinationLocation.coordinates.length === 2
+      ? parsed.destinationLocation.coordinates
+      : [0, 0];
 
-      const rawJson = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      const parsed = parseJsonFromText(rawJson);
-
-      const cityCoords: [number, number] =
-        Array.isArray(parsed?.destinationLocation?.coordinates) &&
-        parsed.destinationLocation.coordinates.length === 2
-          ? parsed.destinationLocation.coordinates
-          : [0, 0];
-
-      const tripId = `trip_${Date.now()}`;
-      let travelAdvisory = null;
-      try {
-        travelAdvisory = await fetchCountryAdvisory(destination, resolvedKey);
-      } catch (advErr) {
-        console.warn('[Gemini Client Itinerary] Could not fetch advisory:', advErr);
-      }
-
-      const trip: Trip = {
-        _id: tripId,
-        title: parsed?.tripTitle || `${destination} Travel Itinerary`,
-        destination,
-        destinationLocation: {
-          type: 'Point',
-          coordinates: cityCoords,
-        },
-        documentId: payload.documentId || null,
-        startDate,
-        endDate,
-        arrivalTime,
-        departureTime,
-        status: 'planning',
-        preferences: {
-          pacing,
-          interests: payload.preferences?.interests || ['Sightseeing', 'Food'],
-        },
-        travelAdvisory: travelAdvisory || undefined,
-        aiSummary: parsed?.summary || `A dynamic ${diffDays}-day ${pacing} itinerary for ${destination}.`,
-      };
-
-      const rawItems = Array.isArray(parsed?.itineraryItems) ? parsed.itineraryItems : [];
-
-      const arrivalMins = parseTimeToMinutes(arrivalTime);
-      const departureMins = parseTimeToMinutes(departureTime);
-
-      // Filter activities based on Day 1 arrival and Final Day departure
-      const filteredRawItems = rawItems.filter((item: any) => {
-        const dayNum = Number(item.dayNumber) || 1;
-        const startM = parseTimeToMinutes(item.startTime);
-        const endM = parseTimeToMinutes(item.endTime);
-
-        if (dayNum === 1 && arrivalMins > 0) {
-          if (endM <= arrivalMins || startM < arrivalMins - 15) {
-            return false;
-          }
-        }
-        if (dayNum === diffDays && departureMins > 0) {
-          if (startM >= departureMins || endM > departureMins + 15) {
-            return false;
-          }
-        }
-        return true;
-      });
-
-      // Ensure Day 1 has at least one activity even if late arrival
-      const hasDay1 = filteredRawItems.some((i: any) => Number(i.dayNumber) === 1);
-      if (!hasDay1) {
-        const startH = Math.min(21, Math.max(18, Math.floor(arrivalMins / 60) + 1));
-        const startStr = `${String(startH).padStart(2, '0')}:00`;
-        const endStr = `${String(Math.min(23, startH + 2)).padStart(2, '0')}:00`;
-        filteredRawItems.unshift({
-          dayNumber: 1,
-          orderIndex: 0,
-          title: `Welcome Dinner & Evening Arrival in ${destination}`,
-          placeName: `${destination} City Center`,
-          address: destination,
-          category: 'food',
-          startTime: startStr,
-          endTime: endStr,
-          durationMinutes: 120,
-          description: `Arrive in ${destination} at ${arrivalTime}, check in, and enjoy a local dinner.`,
-          cost: 35,
-          location: { type: 'Point', coordinates: cityCoords },
-        });
-      }
-
-      const seenTitles = new Set<string>();
-      const seenPlaces = new Set<string>();
-
-      const items: ItineraryItem[] = filteredRawItems.map((item: any, idx: number) => {
-        let title = (item.title || `Activity ${idx + 1}`).trim();
-        let place = (item.placeName || item.title || destination).trim();
-
-        if (seenTitles.has(title.toLowerCase()) || seenPlaces.has(place.toLowerCase())) {
-          title = `${title} (Day ${item.dayNumber || 1})`;
-          place = `${place} - Stop ${item.dayNumber || 1}`;
-        }
-        seenTitles.add(title.toLowerCase());
-        seenPlaces.add(place.toLowerCase());
-
-        const dayNum = Number(item.dayNumber) || 1;
-        const dayDate = new Date(start.getTime() + (dayNum - 1) * 24 * 60 * 60 * 1000);
-
-        const coords: [number, number] =
-          Array.isArray(item.location?.coordinates) && item.location.coordinates.length === 2
-            ? item.location.coordinates
-            : cityCoords;
-
-        return {
-          _id: `item_${dayNum}_${idx}_${Date.now()}`,
-          tripId,
-          dayNumber: dayNum,
-          date: dayDate.toISOString().split('T')[0],
-          orderIndex: Number(item.orderIndex) ?? idx,
-          title,
-          description: item.description || `Visit ${place} in ${destination}.`,
-          category: item.category || 'sightseeing',
-          startTime: item.startTime || '09:00',
-          endTime: item.endTime || '11:00',
-          durationMinutes: Number(item.durationMinutes) || 90,
-          location: {
-            type: 'Point',
-            coordinates: coords,
-          },
-          placeName: place,
-          address: item.address || `${place}, ${destination}`,
-          status: 'scheduled' as const,
-          estimatedCost: {
-            amount: Number(item.cost) || 0,
-            currency: 'USD',
-          },
-          notes: item.notes || 'Curated by Scout AI.',
-        };
-      });
-
-      return {
-        success: true,
-        message: `Itinerary generated successfully for ${destination} (${diffDays} days).`,
-        trip,
-        itineraryItems: items,
-      };
-    } catch (err: any) {
-      lastError = err;
-      console.warn(`[Gemini Itinerary] Model ${model} encountered: ${err.message}. Trying next candidate...`);
-    }
+  const tripId = `trip_${Date.now()}`;
+  let travelAdvisory = null;
+  try {
+    travelAdvisory = await fetchCountryAdvisory(destination, resolvedKey);
+  } catch (advErr) {
+    console.warn('[Gemini Client Itinerary] Could not fetch advisory:', advErr);
   }
 
-  throw lastError || new Error(`Failed to generate itinerary for ${destination} with Gemini AI`);
+  const trip: Trip = {
+    _id: tripId,
+    title: parsed?.tripTitle || `${destination} Travel Itinerary`,
+    destination,
+    destinationLocation: {
+      type: 'Point',
+      coordinates: cityCoords,
+    },
+    documentId: payload.documentId || null,
+    startDate,
+    endDate,
+    arrivalTime,
+    departureTime,
+    status: 'planning',
+    preferences: {
+      pacing,
+      interests: payload.preferences?.interests || ['Sightseeing', 'Food'],
+    },
+    travelAdvisory: travelAdvisory || undefined,
+    aiSummary: parsed?.summary || `A dynamic ${diffDays}-day ${pacing} itinerary for ${destination}.`,
+  };
+
+  const rawItems = Array.isArray(parsed?.itineraryItems) ? parsed.itineraryItems : [];
+
+  const arrivalMins = parseTimeToMinutes(arrivalTime);
+  const departureMins = parseTimeToMinutes(departureTime);
+
+  // Filter activities based on Day 1 arrival and Final Day departure
+  const filteredRawItems = rawItems.filter((item: any) => {
+    const dayNum = Number(item.dayNumber) || 1;
+    const startM = parseTimeToMinutes(item.startTime);
+    const endM = parseTimeToMinutes(item.endTime);
+
+    if (dayNum === 1 && arrivalMins > 0) {
+      if (endM <= arrivalMins || startM < arrivalMins - 15) {
+        return false;
+      }
+    }
+    if (dayNum === diffDays && departureMins > 0) {
+      if (startM >= departureMins || endM > departureMins + 15) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  // Ensure Day 1 has at least one activity even if late arrival
+  const hasDay1 = filteredRawItems.some((i: any) => Number(i.dayNumber) === 1);
+  if (!hasDay1) {
+    const startH = Math.min(21, Math.max(18, Math.floor(arrivalMins / 60) + 1));
+    const startStr = `${String(startH).padStart(2, '0')}:00`;
+    const endStr = `${String(Math.min(23, startH + 2)).padStart(2, '0')}:00`;
+    filteredRawItems.unshift({
+      dayNumber: 1,
+      orderIndex: 0,
+      title: `Welcome Dinner & Evening Arrival in ${destination}`,
+      placeName: `${destination} City Center`,
+      address: destination,
+      category: 'food',
+      startTime: startStr,
+      endTime: endStr,
+      durationMinutes: 120,
+      description: `Arrive in ${destination} at ${arrivalTime}, check in, and enjoy a local dinner.`,
+      cost: 35,
+      location: { type: 'Point', coordinates: cityCoords },
+    });
+  }
+
+  const seenTitles = new Set<string>();
+  const seenPlaces = new Set<string>();
+
+  const items: ItineraryItem[] = filteredRawItems.map((item: any, idx: number) => {
+    let title = (item.title || `Activity ${idx + 1}`).trim();
+    let place = (item.placeName || item.title || destination).trim();
+
+    if (seenTitles.has(title.toLowerCase()) || seenPlaces.has(place.toLowerCase())) {
+      title = `${title} (Day ${item.dayNumber || 1})`;
+      place = `${place} - Stop ${item.dayNumber || 1}`;
+    }
+    seenTitles.add(title.toLowerCase());
+    seenPlaces.add(place.toLowerCase());
+
+    const dayNum = Number(item.dayNumber) || 1;
+    const dayDate = new Date(start.getTime() + (dayNum - 1) * 24 * 60 * 60 * 1000);
+
+    const coords: [number, number] =
+      Array.isArray(item.location?.coordinates) && item.location.coordinates.length === 2
+        ? item.location.coordinates
+        : cityCoords;
+
+    return {
+      _id: `item_${dayNum}_${idx}_${Date.now()}`,
+      tripId,
+      dayNumber: dayNum,
+      date: dayDate.toISOString().split('T')[0],
+      orderIndex: Number(item.orderIndex) ?? idx,
+      title,
+      description: item.description || `Visit ${place} in ${destination}.`,
+      category: item.category || 'sightseeing',
+      startTime: item.startTime || '09:00',
+      endTime: item.endTime || '11:00',
+      durationMinutes: Number(item.durationMinutes) || 90,
+      location: {
+        type: 'Point',
+        coordinates: coords,
+      },
+      placeName: place,
+      address: item.address || `${place}, ${destination}`,
+      status: 'scheduled' as const,
+      estimatedCost: {
+        amount: Number(item.cost) || 0,
+        currency: 'USD',
+      },
+      notes: item.notes || 'Curated by Scout AI.',
+    };
+  });
+
+  return {
+    success: true,
+    message: `Itinerary generated successfully for ${destination} (${diffDays} days).`,
+    trip,
+    itineraryItems: items,
+  };
 }
 
 /**

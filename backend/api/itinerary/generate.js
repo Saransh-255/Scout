@@ -1,3 +1,4 @@
+import { handleCors, methodNotAllowed } from '../../src/lib/http.js';
 import { connectToDatabase } from '../../src/lib/db.js';
 import { generateItineraryAI } from '../../src/lib/gemini.js';
 import { getTripAdvisorAttractions } from '../../src/lib/tripadvisorAttractions.js';
@@ -6,25 +7,8 @@ import { ItineraryItem } from '../../src/models/ItineraryItem.js';
 import { Trip } from '../../src/models/Trip.js';
 
 export default async function handler(req, res) {
-  // Handle CORS preflight
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
-
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
-
-  if (req.method !== 'POST') {
-    return res.status(405).json({
-      success: false,
-      error: `Method ${req.method} not allowed. Please use POST.`,
-    });
-  }
+  if (handleCors(req, res, 'GET,OPTIONS,PATCH,DELETE,POST,PUT')) return;
+  if (req.method !== 'POST') return methodNotAllowed(res, ['POST']);
 
   try {
     const {

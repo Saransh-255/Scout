@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { generateJsonWithFallback } from './gemini.js';
 
 // Mapping of major world destination cities and common aliases to their sovereign countries
 export const CITY_COUNTRY_MAP = {
@@ -309,31 +309,6 @@ export function findAdvisoryForDestination(destination) {
 }
 
 /**
- * Robust JSON extraction helper
- */
-function parseJsonFromText(rawText) {
-  if (!rawText || typeof rawText !== 'string') {
-    throw new Error('Empty response received from AI model');
-  }
-  const clean = rawText
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-
-  try {
-    return JSON.parse(clean);
-  } catch {
-    const firstBrace = clean.indexOf('{');
-    const lastBrace = clean.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(clean.substring(firstBrace, lastBrace + 1));
-    }
-    throw new Error('Failed to parse valid JSON from AI response');
-  }
-}
-
-/**
  * Fetches the raw HTML from the official advisory URL.
  */
 export async function fetchAdvisoryHtml(advisoryUrl) {
@@ -384,17 +359,6 @@ export async function extractAdvisoryWithGemini({
   isChallenge,
   apiKey,
 }) {
-  const key =
-    apiKey ||
-    process.env.GEMINI_KEY ||
-    process.env.GEMINI_API_KEY ||
-    process.env.EXPO_PUBLIC_GEMINI_API_KEY;
-
-  if (!key) {
-    throw new Error('GEMINI_API_KEY is required to parse official travel advisory');
-  }
-
-  const genAI = new GoogleGenerativeAI(key);
   const candidateModels = [
     'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
@@ -473,46 +437,30 @@ Return ONLY a valid JSON object matching this schema:
 `;
   }
 
-  let lastError = null;
-  for (const modelName of candidateModels) {
-    try {
-      const model = genAI.getGenerativeModel({
-        model: modelName,
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.2,
-        },
-      });
+  const parsed = await generateJsonWithFallback({
+    prompt,
+    apiKey,
+    candidateModels,
+    temperature: 0.2,
+    logTag: 'Advisory Extraction',
+  });
 
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      const parsed = parseJsonFromText(response.text());
+  const level = Number(parsed.advisoryLevel) || 1;
+  const badgeColor =
+    level === 1 ? 'green' : level === 2 ? 'amber' : level === 3 ? 'orange' : 'red';
 
-      const level = Number(parsed.advisoryLevel) || 1;
-      const badgeColor =
-        level === 1 ? 'green' : level === 2 ? 'amber' : level === 3 ? 'orange' : 'red';
-
-      return {
-        country: parsed.country || country,
-        advisoryUrl: advisoryUrl,
-        advisoryLevel: level,
-        levelDescription: parsed.levelDescription || `Level ${level} Advisory`,
-        badgeColor: parsed.badgeColor || badgeColor,
-        summary: parsed.summary || `Official travel advisory for ${country}.`,
-        alertAreas: Array.isArray(parsed.alertAreas) ? parsed.alertAreas : [],
-        keyPrecautions: Array.isArray(parsed.keyPrecautions) ? parsed.keyPrecautions : [],
-        source: parsed.source || (isChallenge ? 'state_gov_catalog' : 'state_gov_html'),
-        challengeDetected: Boolean(isChallenge),
-      };
-    } catch (err) {
-      lastError = err;
-      console.warn(
-        `[Advisory Extraction] Model ${modelName} encountered: ${err.message}. Trying next candidate...`
-      );
-    }
-  }
-
-  throw lastError || new Error(`Failed to extract travel advisory for ${country}`);
+  return {
+    country: parsed.country || country,
+    advisoryUrl: advisoryUrl,
+    advisoryLevel: level,
+    levelDescription: parsed.levelDescription || `Level ${level} Advisory`,
+    badgeColor: parsed.badgeColor || badgeColor,
+    summary: parsed.summary || `Official travel advisory for ${country}.`,
+    alertAreas: Array.isArray(parsed.alertAreas) ? parsed.alertAreas : [],
+    keyPrecautions: Array.isArray(parsed.keyPrecautions) ? parsed.keyPrecautions : [],
+    source: parsed.source || (isChallenge ? 'state_gov_catalog' : 'state_gov_html'),
+    challengeDetected: Boolean(isChallenge),
+  };
 }
 
 /**

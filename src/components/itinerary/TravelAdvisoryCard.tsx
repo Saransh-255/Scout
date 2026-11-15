@@ -13,71 +13,77 @@ type TravelAdvisoryCardProps = {
   compact?: boolean;
 };
 
+interface AdvisoryTheme {
+  cardBg: string;
+  borderColor: string;
+  bannerBg: string;
+  pillBg: string;
+  pillText: string;
+  titleColor: string;
+  textColor: string;
+  accentColor: string;
+  icon: string;
+  levelLabel: string;
+}
+
+const ADVISORY_THEMES: Record<number, AdvisoryTheme> = {
+  1: {
+    cardBg: '#f0fdf4',
+    borderColor: '#86efac',
+    bannerBg: '#dcfce7',
+    pillBg: '#16a34a',
+    pillText: '#ffffff',
+    titleColor: '#166534',
+    textColor: '#14532d',
+    accentColor: '#15803d',
+    icon: '🛡️',
+    levelLabel: 'LEVEL 1 • NORMAL PRECAUTIONS',
+  },
+  2: {
+    cardBg: '#fffbeb',
+    borderColor: '#fcd34d',
+    bannerBg: '#fef3c7',
+    pillBg: '#d97706',
+    pillText: '#ffffff',
+    titleColor: '#92400e',
+    textColor: '#78350f',
+    accentColor: '#b45309',
+    icon: '⚡',
+    levelLabel: 'LEVEL 2 • INCREASED CAUTION',
+  },
+  3: {
+    cardBg: '#fff7ed',
+    borderColor: '#fdba74',
+    bannerBg: '#ffedd5',
+    pillBg: '#ea580c',
+    pillText: '#ffffff',
+    titleColor: '#9a3412',
+    textColor: '#7c2d12',
+    accentColor: '#c2410c',
+    icon: '⚠️',
+    levelLabel: 'LEVEL 3 • RECONSIDER TRAVEL',
+  },
+  4: {
+    cardBg: '#fef2f2',
+    borderColor: '#fca5a5',
+    bannerBg: '#fee2e2',
+    pillBg: '#dc2626',
+    pillText: '#ffffff',
+    titleColor: '#991b1b',
+    textColor: '#7f1d1d',
+    accentColor: '#b91c1c',
+    icon: '🛑',
+    levelLabel: 'LEVEL 4 • DO NOT TRAVEL',
+  },
+};
+
 export function TravelAdvisoryCard({ advisory, compact = false }: TravelAdvisoryCardProps) {
   const [isExpanded, setIsExpanded] = useState(!compact);
 
   if (!advisory) return null;
 
   const level = Number(advisory.advisoryLevel) || 1;
-
-  // Level-specific styles and color scheme
-  const theme = (() => {
-    switch (level) {
-      case 4:
-        return {
-          cardBg: '#fef2f2',
-          borderColor: '#fca5a5',
-          bannerBg: '#fee2e2',
-          pillBg: '#dc2626',
-          pillText: '#ffffff',
-          titleColor: '#991b1b',
-          textColor: '#7f1d1d',
-          accentColor: '#b91c1c',
-          icon: '🛑',
-          levelLabel: 'LEVEL 4 • DO NOT TRAVEL',
-        };
-      case 3:
-        return {
-          cardBg: '#fff7ed',
-          borderColor: '#fdba74',
-          bannerBg: '#ffedd5',
-          pillBg: '#ea580c',
-          pillText: '#ffffff',
-          titleColor: '#9a3412',
-          textColor: '#7c2d12',
-          accentColor: '#c2410c',
-          icon: '⚠️',
-          levelLabel: 'LEVEL 3 • RECONSIDER TRAVEL',
-        };
-      case 2:
-        return {
-          cardBg: '#fffbeb',
-          borderColor: '#fcd34d',
-          bannerBg: '#fef3c7',
-          pillBg: '#d97706',
-          pillText: '#ffffff',
-          titleColor: '#92400e',
-          textColor: '#78350f',
-          accentColor: '#b45309',
-          icon: '⚡',
-          levelLabel: 'LEVEL 2 • INCREASED CAUTION',
-        };
-      case 1:
-      default:
-        return {
-          cardBg: '#f0fdf4',
-          borderColor: '#86efac',
-          bannerBg: '#dcfce7',
-          pillBg: '#16a34a',
-          pillText: '#ffffff',
-          titleColor: '#166534',
-          textColor: '#14532d',
-          accentColor: '#15803d',
-          icon: '🛡️',
-          levelLabel: 'LEVEL 1 • NORMAL PRECAUTIONS',
-        };
-    }
-  })();
+  const theme = ADVISORY_THEMES[level] || ADVISORY_THEMES[1];
 
   const handleOpenAdvisoryUrl = async () => {
     if (!advisory.advisoryUrl) return;

@@ -1,3 +1,5 @@
+import { DEFAULT_BACKEND_URL, resolveBackendUrl } from '@/services/apiConfig';
+import { requestGeminiJson } from '@/services/gemini';
 import { TravelAdvisory } from '@/types/itinerary';
 
 export interface CountryAdvisoryMeta {
@@ -316,50 +318,6 @@ export function findAdvisoryForDestination(destination?: string | null): Country
   };
 }
 
-const DEFAULT_BACKEND_URL =
-  process.env.EXPO_PUBLIC_BACKEND_URL || 'http://localhost:3001';
-
-function resolveBackendUrl(url: string): string {
-  const isAndroid =
-    process.env.EXPO_OS === 'android' ||
-    (typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent));
-
-  if (isAndroid && (url.includes('localhost') || url.includes('127.0.0.1'))) {
-    return url.replace('localhost', '10.0.2.2').replace('127.0.0.1', '10.0.2.2');
-  }
-  return url;
-}
-
-const CANDIDATE_MODELS = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-3.6-flash',
-];
-
-const API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
-
-function parseJsonFromText(rawText: string): any {
-  if (!rawText || typeof rawText !== 'string') {
-    throw new Error('Empty response received from AI model');
-  }
-  const clean = rawText
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-
-  try {
-    return JSON.parse(clean);
-  } catch {
-    const firstBrace = clean.indexOf('{');
-    const lastBrace = clean.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(clean.substring(firstBrace, lastBrace + 1));
-    }
-    throw new Error('Failed to parse valid JSON from AI response');
-  }
-}
-
 /**
  * Client-side Gemini fallback parser for official US State Department advisory.
  * Uses gemini-3.5-flash-lite and gemini-3.1-flash-lite.
@@ -422,54 +380,31 @@ Return ONLY a valid JSON object matching this schema:
 }
 `;
 
-  let lastError: any = null;
-  for (const model of CANDIDATE_MODELS) {
-    try {
-      const endpoint = `${API_BASE_URL}/${model}:generateContent?key=${encodeURIComponent(resolvedKey)}`;
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.2,
-          },
-        }),
-      });
+  const parsed = await requestGeminiJson<any>(
+    resolvedKey,
+    prompt,
+    undefined,
+    'Advisory Gemini Client',
+    0.2
+  );
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error?.message || `HTTP ${res.status}`);
-      }
+  const level = Number(parsed.advisoryLevel) || 1;
+  const badgeColor =
+    level === 1 ? 'green' : level === 2 ? 'amber' : level === 3 ? 'orange' : 'red';
 
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      const parsed = parseJsonFromText(text);
-
-      const level = Number(parsed.advisoryLevel) || 1;
-      const badgeColor =
-        level === 1 ? 'green' : level === 2 ? 'amber' : level === 3 ? 'orange' : 'red';
-
-      return {
-        country: parsed.country || meta.country,
-        rank: meta.rank,
-        advisoryUrl: targetUrl,
-        advisoryLevel: level,
-        levelDescription: parsed.levelDescription || `Level ${level} Advisory`,
-        badgeColor: parsed.badgeColor || badgeColor,
-        summary: parsed.summary || `Official travel advisory for ${meta.country}.`,
-        alertAreas: Array.isArray(parsed.alertAreas) ? parsed.alertAreas : [],
-        keyPrecautions: Array.isArray(parsed.keyPrecautions) ? parsed.keyPrecautions : [],
-        source: parsed.source || 'state_gov_catalog',
-        challengeDetected: false,
-      };
-    } catch (err: any) {
-      lastError = err;
-      console.warn(`[Advisory Gemini Client] Model ${model} encountered: ${err.message}. Trying next candidate...`);
-    }
-  }
-
-  throw lastError || new Error(`Failed to extract advisory for ${meta.country}`);
+  return {
+    country: parsed.country || meta.country,
+    rank: meta.rank,
+    advisoryUrl: targetUrl,
+    advisoryLevel: level,
+    levelDescription: parsed.levelDescription || `Level ${level} Advisory`,
+    badgeColor: parsed.badgeColor || badgeColor,
+    summary: parsed.summary || `Official travel advisory for ${meta.country}.`,
+    alertAreas: Array.isArray(parsed.alertAreas) ? parsed.alertAreas : [],
+    keyPrecautions: Array.isArray(parsed.keyPrecautions) ? parsed.keyPrecautions : [],
+    source: parsed.source || 'state_gov_catalog',
+    challengeDetected: false,
+  };
 }
 
 /**

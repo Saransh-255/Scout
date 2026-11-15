@@ -17,24 +17,12 @@ import { fetchAdvisoryContent } from '../../src/lib/advisoryFetcher.js';
 import { ADVISORY_SOURCES, getSourcesForCountry } from '../../src/lib/advisorySources.js';
 import { connectToDatabase } from '../../src/lib/db.js';
 import { parseAdvisoryForScams } from '../../src/lib/gemini.js';
+import { handleCors, methodNotAllowed } from '../../src/lib/http.js';
 import { ingestScamHotspots } from '../../src/lib/scamIngestion.js';
 
 export default async function handler(req, res) {
-  // Set CORS headers for browser/dashboard access
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
-
-  if (req.method !== 'GET' && req.method !== 'POST') {
-    return res.status(405).json({
-      success: false,
-      error: `Method ${req.method} not allowed. Use GET or POST.`,
-    });
-  }
+  if (handleCors(req, res, 'GET,POST,OPTIONS')) return;
+  if (req.method !== 'GET' && req.method !== 'POST') return methodNotAllowed(res, ['GET', 'POST']);
 
   // Optional Vercel Cron Secret verification:
   // When CRON_SECRET is configured in Vercel, requests from Vercel's Cron scheduler

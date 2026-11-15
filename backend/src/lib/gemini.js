@@ -44,6 +44,58 @@ export function parseJsonFromText(rawText) {
 }
 
 /**
+ * Parses time string (24h or 12h AM/PM) into total minutes from midnight.
+ */
+export function timeStrToMinutes(t) {
+  if (!t) return 0;
+  const cleaned = String(t).trim().toLowerCase();
+  const isPM = cleaned.includes('pm');
+  const isAM = cleaned.includes('am');
+  const timeOnly = cleaned.replace(/am|pm/g, '').trim();
+  const parts = timeOnly.split(':');
+  let hours = parseInt(parts[0], 10) || 0;
+  const minutes = parseInt(parts[1], 10) || 0;
+  if (isPM && hours < 12) hours += 12;
+  if (isAM && hours === 12) hours = 0;
+  return hours * 60 + minutes;
+}
+
+/**
+ * Reusable helper: executes structured JSON Gemini calls across candidate models with automatic fallback.
+ */
+export async function generateJsonWithFallback({
+  prompt,
+  apiKey = null,
+  candidateModels = CANDIDATE_MODELS,
+  temperature = 0.2,
+  logTag = 'Gemini AI',
+}) {
+  const genAI = getGeminiClient(apiKey);
+  let lastError = null;
+
+  for (const modelName of candidateModels) {
+    try {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature,
+        },
+      });
+
+      const result = await model.generateContent(prompt);
+      const response = await result.response;
+      return parseJsonFromText(response.text());
+    } catch (err) {
+      lastError = err;
+      console.warn(`[${logTag}] Model ${modelName} encountered: ${err.message}. Trying next candidate...`);
+    }
+  }
+
+  throw lastError || new Error(`[${logTag}] All candidate Gemini models failed to generate valid JSON`);
+}
+
+/**
  * Generate a complete base itinerary using Gemini with structured JSON output.
  */
 export async function generateItineraryAI({
@@ -58,15 +110,6 @@ export async function generateItineraryAI({
   travelAdvisory = null,
   apiKey,
 }) {
-  const genAI = getGeminiClient(apiKey);
-  const model = genAI.getGenerativeModel({
-    model: DEFAULT_MODEL,
-    generationConfig: {
-      responseMimeType: 'application/json',
-      temperature: 0.3,
-    },
-  });
-
   const start = new Date(startDate);
   const end = new Date(endDate);
   const diffDays = Math.ceil(Math.abs(end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
@@ -205,121 +248,92 @@ EXPECTED JSON SCHEMA:
     'gemini-3.6-flash',
   ].filter(Boolean);
 
-  let lastError = null;
-  for (const modelName of candidateModels) {
-    try {
-      const model = genAI.getGenerativeModel({
-        model: modelName,
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.3,
-        },
-      });
+  const parsed = await generateJsonWithFallback({
+    prompt,
+    apiKey,
+    candidateModels,
+    temperature: 0.3,
+    logTag: 'Itinerary Generator',
+  });
 
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      const rawText = response.text();
-      const parsed = parseJsonFromText(rawText);
+  // Post-processing deduplication pass to guarantee zero duplicate place names or titles
+  if (Array.isArray(parsed?.itineraryItems)) {
+    const seenTitles = new Set();
+    const seenPlaces = new Set();
 
-      // Post-processing deduplication pass to guarantee zero duplicate place names or titles
-      if (Array.isArray(parsed?.itineraryItems)) {
-        const seenTitles = new Set();
-        const seenPlaces = new Set();
+    const arrivalMins = timeStrToMinutes(arrivalTime);
+    const departureMins = timeStrToMinutes(departureTime);
 
-        function timeStrToMinutes(t) {
-          if (!t) return 0;
-          const cleaned = String(t).trim().toLowerCase();
-          const isPM = cleaned.includes('pm');
-          const isAM = cleaned.includes('am');
-          const timeOnly = cleaned.replace(/am|pm/g, '').trim();
-          const parts = timeOnly.split(':');
-          let hours = parseInt(parts[0], 10) || 0;
-          const minutes = parseInt(parts[1], 10) || 0;
-          if (isPM && hours < 12) hours += 12;
-          if (isAM && hours === 12) hours = 0;
-          return hours * 60 + minutes;
+    // Filter out Day 1 activities that are scheduled before arrival
+    // and final day activities that start or extend past departure
+    parsed.itineraryItems = parsed.itineraryItems.filter((item) => {
+      const itemDay = Number(item.dayNumber) || 1;
+      const startMins = timeStrToMinutes(item.startTime);
+      const endMins = timeStrToMinutes(item.endTime);
+
+      if (itemDay === 1 && arrivalMins > 0) {
+        // Drop activities concluding before arrival or starting well before arrival
+        if (endMins <= arrivalMins || startMins < arrivalMins - 15) {
+          return false;
         }
-
-        const arrivalMins = timeStrToMinutes(arrivalTime);
-        const departureMins = timeStrToMinutes(departureTime);
-
-        // Filter out Day 1 activities that are scheduled before arrival
-        // and final day activities that start or extend past departure
-        parsed.itineraryItems = parsed.itineraryItems.filter((item) => {
-          const itemDay = Number(item.dayNumber) || 1;
-          const startMins = timeStrToMinutes(item.startTime);
-          const endMins = timeStrToMinutes(item.endTime);
-
-          if (itemDay === 1 && arrivalMins > 0) {
-            // Drop activities concluding before arrival or starting well before arrival
-            if (endMins <= arrivalMins || startMins < arrivalMins - 15) {
-              return false;
-            }
-          }
-
-          if (itemDay === totalDays && departureMins > 0) {
-            // Drop activities starting at or after departure
-            if (startMins >= departureMins || endMins > departureMins + 15) {
-              return false;
-            }
-          }
-
-          return true;
-        });
-
-        // If Day 1 had all items dropped due to late arrival, add a welcome evening activity
-        const day1Items = parsed.itineraryItems.filter((i) => Number(i.dayNumber) === 1);
-        if (day1Items.length === 0) {
-          const startH = Math.min(21, Math.max(18, Math.floor(arrivalMins / 60) + 1));
-          const startStr = `${String(startH).padStart(2, '0')}:00`;
-          const endStr = `${String(Math.min(23, startH + 2)).padStart(2, '0')}:00`;
-          parsed.itineraryItems.unshift({
-            dayNumber: 1,
-            date: startDate,
-            orderIndex: 0,
-            title: `Welcome Dinner & Evening Arrival in ${destination}`,
-            placeName: `${destination} City Center`,
-            address: destination,
-            category: 'food',
-            startTime: startStr,
-            endTime: endStr,
-            durationMinutes: 120,
-            description: `Check into accommodations after arriving at ${arrivalTime}, unwind, and enjoy a local welcome dinner.`,
-            estimatedCost: { amount: 35, currency: 'USD' },
-            location: parsed.destinationLocation || { type: 'Point', coordinates: [0, 0] },
-          });
-        }
-
-        parsed.itineraryItems = parsed.itineraryItems.map((item, idx) => {
-          let title = (item.title || `Activity ${idx + 1}`).trim();
-          let place = (item.placeName || item.title || destination).trim();
-          const titleKey = title.toLowerCase();
-          const placeKey = place.toLowerCase();
-
-          if (seenTitles.has(titleKey) || seenPlaces.has(placeKey)) {
-            title = `${title} (Day ${item.dayNumber || 1} Exploration)`;
-            place = `${place} - Sector ${item.dayNumber || 1}`;
-          }
-
-          seenTitles.add(title.toLowerCase());
-          seenPlaces.add(place.toLowerCase());
-
-          return {
-            ...item,
-            title,
-            placeName: place,
-          };
-        });
       }
 
-      return parsed;
-    } catch (err) {
-      lastError = err;
-      console.warn(`[Gemini AI] Model ${modelName} encountered: ${err.message}. Trying next candidate...`);
+      if (itemDay === totalDays && departureMins > 0) {
+        // Drop activities starting at or after departure
+        if (startMins >= departureMins || endMins > departureMins + 15) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+
+    // If Day 1 had all items dropped due to late arrival, add a welcome evening activity
+    const day1Items = parsed.itineraryItems.filter((i) => Number(i.dayNumber) === 1);
+    if (day1Items.length === 0) {
+      const startH = Math.min(21, Math.max(18, Math.floor(arrivalMins / 60) + 1));
+      const startStr = `${String(startH).padStart(2, '0')}:00`;
+      const endStr = `${String(Math.min(23, startH + 2)).padStart(2, '0')}:00`;
+      parsed.itineraryItems.unshift({
+        dayNumber: 1,
+        date: startDate,
+        orderIndex: 0,
+        title: `Welcome Dinner & Evening Arrival in ${destination}`,
+        placeName: `${destination} City Center`,
+        address: destination,
+        category: 'food',
+        startTime: startStr,
+        endTime: endStr,
+        durationMinutes: 120,
+        description: `Check into accommodations after arriving at ${arrivalTime}, unwind, and enjoy a local welcome dinner.`,
+        estimatedCost: { amount: 35, currency: 'USD' },
+        location: parsed.destinationLocation || { type: 'Point', coordinates: [0, 0] },
+      });
     }
+
+    parsed.itineraryItems = parsed.itineraryItems.map((item, idx) => {
+      let title = (item.title || `Activity ${idx + 1}`).trim();
+      let place = (item.placeName || item.title || destination).trim();
+      const titleKey = title.toLowerCase();
+      const placeKey = place.toLowerCase();
+
+      if (seenTitles.has(titleKey) || seenPlaces.has(placeKey)) {
+        title = `${title} (Day ${item.dayNumber || 1} Exploration)`;
+        place = `${place} - Sector ${item.dayNumber || 1}`;
+      }
+
+      seenTitles.add(title.toLowerCase());
+      seenPlaces.add(place.toLowerCase());
+
+      return {
+        ...item,
+        title,
+        placeName: place,
+      };
+    });
   }
 
-  throw lastError || new Error(`Gemini AI itinerary generation failed for ${destination}`);
+  return parsed;
 }
 
 /**
@@ -334,8 +348,6 @@ export async function healItineraryAI({
   remainingItems,
   apiKey,
 }) {
-  const genAI = getGeminiClient(apiKey);
-
   const prompt = `
 You are Scout's Real-Time Itinerary Healing Engine.
 The user is traveling in ${destination} and just reported that they CANNOT ATTEND a scheduled activity.
@@ -402,36 +414,19 @@ EXPECTED JSON SCHEMA:
 }
 `;
 
-  const candidateModels = [
-    process.env.GEMINI_MODEL,
-    'gemini-3.8-flash',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash',
-    'gemini-3-flash-preview',
-  ].filter(Boolean);
-
-  let lastError = null;
-  for (const modelName of candidateModels) {
-    try {
-      const model = genAI.getGenerativeModel({
-        model: modelName,
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.3,
-        },
-      });
-
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      const rawText = response.text();
-      return parseJsonFromText(rawText);
-    } catch (err) {
-      lastError = err;
-      console.warn(`[Gemini AI] Model ${modelName} encountered: ${err.message}. Trying next candidate...`);
-    }
-  }
-
-  throw lastError || new Error('All candidate Gemini models failed to generate itinerary');
+  return await generateJsonWithFallback({
+    prompt,
+    apiKey,
+    candidateModels: [
+      process.env.GEMINI_MODEL,
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash',
+      'gemini-3-flash-preview',
+    ].filter(Boolean),
+    temperature: 0.3,
+    logTag: 'Heal AI',
+  });
 }
 
 /**
@@ -445,8 +440,6 @@ export async function parseAdvisoryForScams({
   city = null,
   apiKey,
 }) {
-  const genAI = getGeminiClient(apiKey);
-
   const sanitizedContent = typeof rawContent === 'string'
     ? rawContent.slice(0, 12000)
     : '';
@@ -499,36 +492,19 @@ EXPECTED JSON SCHEMA:
 }
 `;
 
-  const candidateModels = [
-    process.env.GEMINI_MODEL,
-    'gemini-3.8-flash',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash',
-    'gemini-3-flash-preview',
-  ].filter(Boolean);
-
-  let lastError = null;
-  for (const modelName of candidateModels) {
-    try {
-      const model = genAI.getGenerativeModel({
-        model: modelName,
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.3,
-        },
-      });
-
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      const rawText = response.text();
-      return parseJsonFromText(rawText);
-    } catch (err) {
-      lastError = err;
-      console.warn(`[Gemini AI] Model ${modelName} encountered: ${err.message}. Trying next candidate...`);
-    }
-  }
-
-  throw lastError || new Error('All candidate Gemini models failed to parse advisory findings');
+  return await generateJsonWithFallback({
+    prompt,
+    apiKey,
+    candidateModels: [
+      process.env.GEMINI_MODEL,
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash',
+      'gemini-3-flash-preview',
+    ].filter(Boolean),
+    temperature: 0.3,
+    logTag: 'Scam Advisory Parser',
+  });
 }
 
 /**

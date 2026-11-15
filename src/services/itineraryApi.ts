@@ -3,26 +3,15 @@ import {
   healItineraryWithGemini,
 } from '@/services/gemini';
 import {
+  DEFAULT_BACKEND_URL,
+  resolveBackendUrl,
+} from '@/services/apiConfig';
+import {
   GenerateItineraryPayload,
   HealItineraryPayload,
   ItineraryItem,
   Trip,
 } from '@/types/itinerary';
-
-// Configurable backend URL: defaults to local dev server or Vercel deployed endpoint
-const DEFAULT_BACKEND_URL =
-  process.env.EXPO_PUBLIC_BACKEND_URL || 'http://localhost:3001';
-
-function resolveBackendUrl(url: string): string {
-  const isAndroid =
-    process.env.EXPO_OS === 'android' ||
-    (typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent));
-
-  if (isAndroid && (url.includes('localhost') || url.includes('127.0.0.1'))) {
-    return url.replace('localhost', '10.0.2.2').replace('127.0.0.1', '10.0.2.2');
-  }
-  return url;
-}
 
 export type GenerateResponse = {
   success: boolean;
