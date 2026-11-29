@@ -865,19 +865,21 @@ export async function healItineraryWithGemini(
   skippedItem: ItineraryItem;
   itineraryItems: ItineraryItem[];
 }> {
-  const skippedItem = currentItems.find((i) => i._id === payload.cannotAttendItemId);
-  if (!skippedItem) {
+  const foundItem = currentItems.find((i) => i._id === payload.cannotAttendItemId);
+  if (!foundItem) {
     throw new Error('Activity marked as cannot attend was not found in itinerary.');
   }
+
+  const skippedItem: ItineraryItem = {
+    ...foundItem,
+    status: 'cannot_attend',
+    notes: `Cannot attend: Skipped by user at ${payload.currentTime}.`,
+  };
 
   // Shift and update remaining items
   const updatedItems = currentItems.map((item) => {
     if (item._id === payload.cannotAttendItemId) {
-      return {
-        ...item,
-        status: 'cannot_attend' as const,
-        notes: `Cannot attend: Skipped by user at ${payload.currentTime}.`,
-      };
+      return skippedItem;
     }
     if (
       item.dayNumber === skippedItem.dayNumber &&

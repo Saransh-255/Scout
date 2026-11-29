@@ -14,6 +14,7 @@ import {
   buildChatItinerarySystemInstruction,
   buildTripContextPrompt,
   getResolvedKey,
+  healItineraryWithGemini,
   normalizeHotelItem,
   sendChatMessage,
 } from '@/services/gemini';
@@ -1066,6 +1067,250 @@ async function runAll() {
       (global as any).fetch = prevFetch;
       await deleteSecureApiKey();
     }
+  });
+
+  console.log(`\n--- 7. Testing Deep Itinerary Healing Engine (Edge Cases, Replacements & Multi-Day Safety) ---`);
+
+  const healingMockTrip: any = {
+    _id: 'trip_healing_test_999',
+    destination: 'Tokyo, Japan',
+    title: 'Tokyo Explorer',
+    startDate: '2026-11-20',
+    endDate: '2026-11-23',
+    preferences: { pacing: 'moderate' },
+  };
+
+  const createTestItems = (): any[] => [
+    {
+      _id: 'day1_item_0',
+      tripId: 'trip_healing_test_999',
+      dayNumber: 1,
+      orderIndex: 0,
+      title: 'Day 1 Morning Activity',
+      placeName: 'Morning Spot',
+      category: 'sightseeing',
+      startTime: '09:00',
+      endTime: '11:00',
+      durationMinutes: 120,
+      status: 'scheduled',
+      location: { type: 'Point', coordinates: [139.7, 35.6] },
+    },
+    {
+      _id: 'day1_item_1',
+      tripId: 'trip_healing_test_999',
+      dayNumber: 1,
+      orderIndex: 1,
+      title: 'Day 1 Afternoon Activity',
+      placeName: 'Afternoon Spot',
+      category: 'culture',
+      startTime: '12:00',
+      endTime: '14:00',
+      durationMinutes: 120,
+      status: 'scheduled',
+      location: { type: 'Point', coordinates: [139.71, 35.61] },
+    },
+    {
+      _id: 'day1_item_2',
+      tripId: 'trip_healing_test_999',
+      dayNumber: 1,
+      orderIndex: 2,
+      title: 'Day 1 Evening Dinner',
+      placeName: 'Evening Restaurant',
+      category: 'food',
+      startTime: '18:00',
+      endTime: '20:00',
+      durationMinutes: 120,
+      status: 'scheduled',
+      location: { type: 'Point', coordinates: [139.72, 35.62] },
+    },
+    {
+      _id: 'day2_item_0',
+      tripId: 'trip_healing_test_999',
+      dayNumber: 2,
+      orderIndex: 0,
+      title: 'Day 2 Morning Shrine',
+      placeName: 'Shrine Spot',
+      category: 'culture',
+      startTime: '09:30',
+      endTime: '11:30',
+      durationMinutes: 120,
+      status: 'scheduled',
+      location: { type: 'Point', coordinates: [139.73, 35.63] },
+    },
+  ];
+
+  await testAsync('healItineraryWithGemini throws error if cannotAttendItemId is not found', async () => {
+    let errorThrown: any = null;
+    try {
+      await healItineraryWithGemini(
+        'mock-key',
+        {
+          tripId: healingMockTrip._id,
+          currentLocation: { latitude: 35.6895, longitude: 139.6917 },
+          currentTime: '10:00',
+          cannotAttendItemId: 'non_existent_id_9999',
+          reason: 'Test non existent item',
+        },
+        createTestItems(),
+        healingMockTrip
+      );
+    } catch (err: any) {
+      errorThrown = err;
+    }
+
+    assert.ok(errorThrown, 'Expected healItineraryWithGemini to throw for missing item');
+    assert.ok(
+      errorThrown.message.includes('Activity marked as cannot attend was not found in itinerary'),
+      `Unexpected error message: ${errorThrown.message}`
+    );
+  });
+
+  await testAsync('healItineraryWithGemini correctly replaces first item of day and sets coordinates from user GPS location', async () => {
+    const items = createTestItems();
+    const result = await healItineraryWithGemini(
+      'mock-key',
+      {
+        tripId: healingMockTrip._id,
+        currentLocation: { latitude: 35.6762, longitude: 139.6503 },
+        currentTime: '09:15',
+        cannotAttendItemId: 'day1_item_0',
+        reason: 'Heavy rain in morning',
+      },
+      items,
+      healingMockTrip
+    );
+
+    assert.strictEqual(result.success, true);
+    assert.strictEqual(result.skippedItem._id, 'day1_item_0');
+    assert.strictEqual(result.skippedItem.status, 'cannot_attend');
+
+    // Skipped item must be marked cannot_attend with notes containing time
+    const skippedInList = result.itineraryItems.find((i) => i._id === 'day1_item_0');
+    assert.ok(skippedInList);
+    assert.strictEqual(skippedInList?.status, 'cannot_attend');
+    assert.ok(skippedInList?.notes?.includes('09:15'));
+
+    // Replacement item must be inserted with GPS coordinates matching user position
+    const replacement = result.itineraryItems.find((i) => i._id.startsWith('replacement_'));
+    assert.ok(replacement, 'Expected replacement item to be generated');
+    assert.strictEqual(replacement?.dayNumber, 1);
+    assert.strictEqual(replacement?.status, 'healed');
+    assert.strictEqual(replacement?.category, 'relaxation');
+    assert.strictEqual(replacement?.placeName, 'Local Artisan Rest Stop');
+    assert.strictEqual(replacement?.location.type, 'Point');
+    assert.strictEqual(replacement?.location.coordinates[0], 139.6503);
+    assert.strictEqual(replacement?.location.coordinates[1], 35.6762);
+    assert.ok(replacement?.healingMeta?.isHealed);
+    assert.strictEqual(replacement?.healingMeta?.replacedItemId, 'day1_item_0');
+
+    // Subsequent scheduled items on Day 1 must be marked healed
+    const item1 = result.itineraryItems.find((i) => i._id === 'day1_item_1');
+    const item2 = result.itineraryItems.find((i) => i._id === 'day1_item_2');
+    assert.strictEqual(item1?.status, 'healed');
+    assert.strictEqual(item1?.healingMeta?.isHealed, true);
+    assert.strictEqual(item1?.healingMeta?.replacedItemId, 'day1_item_0');
+    assert.strictEqual(item2?.status, 'healed');
+    assert.strictEqual(item2?.healingMeta?.isHealed, true);
+    assert.strictEqual(item2?.healingMeta?.replacedItemId, 'day1_item_0');
+
+    // Day 2 item must remain untouched with scheduled status
+    const day2Item = result.itineraryItems.find((i) => i._id === 'day2_item_0');
+    assert.strictEqual(day2Item?.status, 'scheduled');
+    assert.strictEqual(day2Item?.healingMeta, undefined);
+
+    // Items must be sorted chronologically by dayNumber and orderIndex
+    for (let idx = 0; idx < result.itineraryItems.length - 1; idx++) {
+      const curr = result.itineraryItems[idx];
+      const next = result.itineraryItems[idx + 1];
+      assert.ok(
+        curr.dayNumber < next.dayNumber || (curr.dayNumber === next.dayNumber && curr.orderIndex <= next.orderIndex),
+        'Items must be strictly sorted by dayNumber and orderIndex'
+      );
+    }
+  });
+
+  await testAsync('healItineraryWithGemini handles skipping final item of a day without disrupting earlier items', async () => {
+    const items = createTestItems();
+    const result = await healItineraryWithGemini(
+      'mock-key',
+      {
+        tripId: healingMockTrip._id,
+        currentLocation: { latitude: 35.68, longitude: 139.75 },
+        currentTime: '18:30',
+        cannotAttendItemId: 'day1_item_2', // last item of Day 1
+        reason: 'Restaurant fully booked',
+      },
+      items,
+      healingMockTrip
+    );
+
+    assert.strictEqual(result.success, true);
+    const day1Item0 = result.itineraryItems.find((i) => i._id === 'day1_item_0');
+    const day1Item1 = result.itineraryItems.find((i) => i._id === 'day1_item_1');
+    const day1Item2 = result.itineraryItems.find((i) => i._id === 'day1_item_2');
+
+    // Earlier items must remain scheduled
+    assert.strictEqual(day1Item0?.status, 'scheduled');
+    assert.strictEqual(day1Item1?.status, 'scheduled');
+
+    // Target item must be cannot_attend
+    assert.strictEqual(day1Item2?.status, 'cannot_attend');
+
+    // Replacement item must be added for evening
+    const replacement = result.itineraryItems.find((i) => i._id.startsWith('replacement_'));
+    assert.ok(replacement);
+    assert.strictEqual(replacement?.dayNumber, 1);
+    assert.strictEqual(replacement?.status, 'healed');
+  });
+
+  await testAsync('healItineraryWithGemini handles negative coordinates (Western and Southern hemispheres)', async () => {
+    const items = createTestItems();
+    const result = await healItineraryWithGemini(
+      'mock-key',
+      {
+        tripId: healingMockTrip._id,
+        currentLocation: { latitude: -22.9068, longitude: -43.1729 },
+        currentTime: '14:00',
+        cannotAttendItemId: 'day1_item_1',
+      },
+      items,
+      healingMockTrip
+    );
+
+    const replacement = result.itineraryItems.find((i) => i._id.startsWith('replacement_'));
+    assert.ok(replacement);
+    assert.strictEqual(replacement?.location.coordinates[0], -43.1729);
+    assert.strictEqual(replacement?.location.coordinates[1], -22.9068);
+    assert.ok(replacement?.description.includes('-22.907'));
+    assert.ok(replacement?.description.includes('-43.173'));
+  });
+
+  await testAsync('healItineraryWithGemini preserves previously skipped items when healing another item later in the day', async () => {
+    const items = createTestItems();
+    items[0].status = 'cannot_attend';
+    items[0].notes = 'Previously skipped by user';
+
+    const result = await healItineraryWithGemini(
+      'mock-key',
+      {
+        tripId: healingMockTrip._id,
+        currentLocation: { latitude: 35.68, longitude: 139.75 },
+        currentTime: '13:00',
+        cannotAttendItemId: 'day1_item_1',
+      },
+      items,
+      healingMockTrip
+    );
+
+    const item0 = result.itineraryItems.find((i) => i._id === 'day1_item_0');
+    assert.strictEqual(item0?.status, 'cannot_attend');
+    assert.strictEqual(item0?.notes, 'Previously skipped by user');
+
+    const item1 = result.itineraryItems.find((i) => i._id === 'day1_item_1');
+    assert.strictEqual(item1?.status, 'cannot_attend');
+
+    const item2 = result.itineraryItems.find((i) => i._id === 'day1_item_2');
+    assert.strictEqual(item2?.status, 'healed');
   });
 
   console.log(`\n========================================`);
