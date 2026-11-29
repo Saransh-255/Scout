@@ -1,4 +1,4 @@
-import { ActiveTripContext, Message } from '@/types/chat';
+import { ActiveTripContext, ChatContextInput, Message } from '@/types/chat';
 import {
   GenerateItineraryPayload,
   HealItineraryPayload,
@@ -6,8 +6,15 @@ import {
   Trip,
 } from '@/types/itinerary';
 import { TravelData } from '@/types/travel';
-import { parseTimeToMinutes } from '@/utils/date';
-import { getSecureApiKey } from '@/utils/storage';
+import {
+  calculateNights,
+  formatDisplayDate,
+  getItemScheduleTiming,
+  getItineraryDateTracking,
+  ItineraryDateTracking,
+  parseTimeToMinutes,
+} from '@/utils/date';
+import { getSecureApiKey, SavedItineraryData } from '@/utils/storage';
 import { fetchCountryAdvisory } from '@/services/advisoryApi';
 
 export const CANDIDATE_MODELS = [
@@ -218,23 +225,330 @@ export async function analyzeImageWithGemini(
   return await requestGeminiContent(resolvedKey, payload, CANDIDATE_MODELS, 'Scout Vision');
 }
 
+/**
+ * Extracts normalized travel details and itinerary items from flexible context inputs.
+ */
+export function extractChatTripDetails(context?: ChatContextInput | null): {
+  destination: string;
+  startDate?: string;
+  endDate?: string;
+  arrivalTime?: string;
+  departureTime?: string;
+  pacing?: string;
+  interests?: string[];
+  tripTitle?: string;
+  aiSummary?: string;
+  travelAdvisory?: any;
+  items: ItineraryItem[];
+  healingSummary?: string;
+} {
+  if (!context) {
+    return { destination: '', items: [] };
+  }
+
+  const ctx = context as any;
+  const maybeTrip: Trip | null =
+    ctx.trip || ctx.savedItinerary?.trip || ('destination' in ctx && 'status' in ctx ? ctx : null);
+  const maybeItems: ItineraryItem[] =
+    ctx.itineraryItems || ctx.savedItinerary?.itineraryItems || (Array.isArray(ctx) ? ctx : []);
+  const maybeTravel: TravelData | null =
+    ctx.travelData || ('destination' in ctx && !maybeTrip ? ctx : null);
+  const healingSummary =
+    ctx.healingSummary || ctx.savedItinerary?.healingSummary || undefined;
+
+  const destination = (maybeTrip?.destination || maybeTravel?.destination || '').trim();
+  const startDate = maybeTrip?.startDate ? String(maybeTrip.startDate) : maybeTravel?.startDate;
+  const endDate = maybeTrip?.endDate ? String(maybeTrip.endDate) : maybeTravel?.endDate;
+  const arrivalTime = maybeTrip?.arrivalTime || maybeTravel?.arrivalTime;
+  const departureTime = maybeTrip?.departureTime || maybeTravel?.departureTime;
+  const pacing = maybeTrip?.preferences?.pacing || maybeTravel?.pacing;
+  const interests = maybeTrip?.preferences?.interests;
+  const tripTitle = maybeTrip?.title;
+  const aiSummary = maybeTrip?.aiSummary;
+  const travelAdvisory = maybeTrip?.travelAdvisory;
+
+  return {
+    destination,
+    startDate,
+    endDate,
+    arrivalTime,
+    departureTime,
+    pacing,
+    interests,
+    tripTitle,
+    aiSummary,
+    travelAdvisory,
+    items: Array.isArray(maybeItems) ? maybeItems : [],
+    healingSummary: typeof healingSummary === 'string' ? healingSummary : undefined,
+  };
+}
+
+/**
+ * Builds the exact contextual prompt describing where the user is travelling
+ * and where the user stands in the planned itinerary.
+ */
+export function buildChatItineraryContextPrompt(
+  context?: ChatContextInput | null,
+  now: Date = new Date()
+): string {
+  const details = extractChatTripDetails(context);
+  if (!details.destination) {
+    return '';
+  }
+
+  const {
+    destination,
+    startDate,
+    endDate,
+    arrivalTime,
+    departureTime,
+    pacing,
+    interests,
+    tripTitle,
+    aiSummary,
+    travelAdvisory,
+    items,
+    healingSummary,
+  } = details;
+
+  let block = '';
+
+  // 1. EXACT CONTEXT: WHERE THE USER IS TRAVELLING
+  block += `[EXACT CONTEXT: WHERE THE USER IS TRAVELLING]\n`;
+  block += `• Destination: ${destination}\n`;
+  if (tripTitle) {
+    block += `• Trip Title: ${tripTitle}\n`;
+  }
+  if (aiSummary) {
+    block += `• Planned Journey Summary: ${aiSummary}\n`;
+  }
+  if (startDate && endDate) {
+    const nights = calculateNights(startDate, endDate);
+    const startFormatted = formatDisplayDate(startDate);
+    const endFormatted = formatDisplayDate(endDate);
+    block += `• Travel Dates: ${startDate} to ${endDate} (${nights} nights, ${startFormatted} – ${endFormatted})\n`;
+  }
+  if (arrivalTime) {
+    block += `• Day 1 Arrival Time: ${arrivalTime} (traveler lands/arrives at ${arrivalTime}; lodging check-in follows)\n`;
+  }
+  if (departureTime) {
+    block += `• Final Day Departure Time: ${departureTime} (traveler departs at ${departureTime}; all activities conclude before checkout)\n`;
+  }
+  if (pacing) {
+    block += `• Travel Pacing: ${pacing}\n`;
+  }
+  if (interests && interests.length > 0) {
+    block += `• Traveler Interests: ${interests.join(', ')}\n`;
+  }
+  if (travelAdvisory) {
+    block += `• Official US State Department Travel Advisory:\n`;
+    block += `   - Advisory Level: Level ${travelAdvisory.advisoryLevel}: ${travelAdvisory.levelDescription || ''}\n`;
+    if (travelAdvisory.summary) {
+      block += `   - Summary: ${travelAdvisory.summary}\n`;
+    }
+    if (travelAdvisory.alertAreas && travelAdvisory.alertAreas.length > 0) {
+      block += `   - Alert Areas: ${travelAdvisory.alertAreas.join(', ')}\n`;
+    }
+    if (travelAdvisory.keyPrecautions && travelAdvisory.keyPrecautions.length > 0) {
+      block += `   - Key Precautions: ${travelAdvisory.keyPrecautions.join('; ')}\n`;
+    }
+    if (travelAdvisory.advisoryUrl) {
+      block += `   - Official Advisory Reference URL: ${travelAdvisory.advisoryUrl}\n`;
+    }
+  }
+
+  // 2. EXACT CONTEXT: WHERE THE USER STANDS IN THE PLANNED ITINERARY
+  block += `\n[EXACT CONTEXT: WHERE THE USER STANDS IN THE PLANNED ITINERARY]\n`;
+
+  const availableDayNumbers = items.length > 0
+    ? Array.from(new Set(items.map((i) => i.dayNumber))).sort((a, b) => a - b)
+    : undefined;
+
+  let dateTracking: ItineraryDateTracking | null = null;
+  if (startDate && endDate) {
+    dateTracking = getItineraryDateTracking(startDate, endDate, now, availableDayNumbers);
+  }
+
+  const currentLocalTimeStr = now.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  const currentLocalDateStr = now.toLocaleDateString('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+
+  block += `• Current Real-World Clock: ${currentLocalDateStr} at ${currentLocalTimeStr}\n`;
+
+  if (dateTracking) {
+    if (dateTracking.statusType === 'active') {
+      block += `• Overall Trip Standing: 🟢 ACTIVE TRIP (Day ${dateTracking.currentDayOfTrip} of ${dateTracking.totalDays} • ${dateTracking.todayFormatted})\n`;
+      block += `• Current Active Itinerary Day: Day ${dateTracking.activeDayNumber} of ${dateTracking.totalDays}\n`;
+    } else if (dateTracking.statusType === 'upcoming') {
+      block += `• Overall Trip Standing: ⏳ UPCOMING TRIP (${dateTracking.statusText}) - The user is in pre-trip planning mode\n`;
+      block += `• Active Itinerary View: Day ${dateTracking.activeDayNumber} of ${dateTracking.totalDays} (Previewing Day 1)\n`;
+    } else {
+      block += `• Overall Trip Standing: ✅ COMPLETED TRIP (Trip concluded on ${formatDisplayDate(endDate!)})\n`;
+      block += `• Active Itinerary View: Final Day (${dateTracking.activeDayNumber} of ${dateTracking.totalDays})\n`;
+    }
+  }
+
+  const activeDayNum = dateTracking?.activeDayNumber || 1;
+  const activeDayItems = items
+    .filter((i) => i.dayNumber === activeDayNum)
+    .sort((a, b) => a.orderIndex - b.orderIndex);
+
+  if (activeDayItems.length > 0) {
+    block += `\n[TODAY'S SCHEDULE BREAKDOWN (DAY ${activeDayNum})]\n`;
+
+    const happeningNow: ItineraryItem[] = [];
+    const upcomingToday: ItineraryItem[] = [];
+    const pastToday: ItineraryItem[] = [];
+    const skippedToday: ItineraryItem[] = [];
+
+    activeDayItems.forEach((item) => {
+      if (item.status === 'cannot_attend') {
+        skippedToday.push(item);
+        return;
+      }
+
+      const dayIsToday = dateTracking ? dateTracking.statusType === 'active' : false;
+      const dayIsPast = dateTracking ? dateTracking.statusType === 'completed' : false;
+      const dayIsFuture = dateTracking ? dateTracking.statusType === 'upcoming' : false;
+
+      const timing = getItemScheduleTiming(item.startTime, item.endTime, dayIsToday, dayIsPast, dayIsFuture, now);
+      if (timing === 'happening_now') {
+        happeningNow.push(item);
+      } else if (timing === 'past') {
+        pastToday.push(item);
+      } else {
+        upcomingToday.push(item);
+      }
+    });
+
+    if (happeningNow.length > 0) {
+      block += `• 📍 CURRENTLY HAPPENING NOW:\n`;
+      happeningNow.forEach((item) => {
+        const place = item.placeName || item.title;
+        block += `   - [${item.startTime} - ${item.endTime}] ${item.title} at ${place} (${item.category || 'activity'})\n`;
+      });
+    } else {
+      block += `• 📍 CURRENTLY HAPPENING NOW: None (currently between scheduled activities or outside planned hours)\n`;
+    }
+
+    if (upcomingToday.length > 0) {
+      block += `• ⏳ NEXT UP TODAY:\n`;
+      upcomingToday.forEach((item) => {
+        const place = item.placeName || item.title;
+        const healedNote = item.status === 'healed' ? ' [✨ Healed Replacement]' : '';
+        block += `   - [${item.startTime} - ${item.endTime}] ${item.title} at ${place} (${item.category || 'activity'})${healedNote}\n`;
+      });
+    } else {
+      block += `• ⏳ NEXT UP TODAY: No remaining scheduled activities for today\n`;
+    }
+
+    if (pastToday.length > 0) {
+      block += `• ✓ COMPLETED EARLIER TODAY:\n`;
+      pastToday.forEach((item) => {
+        const place = item.placeName || item.title;
+        block += `   - [${item.startTime} - ${item.endTime}] ${item.title} at ${place}\n`;
+      });
+    }
+
+    if (skippedToday.length > 0) {
+      block += `• ⚠️ SKIPPED (COULD NOT ATTEND) TODAY:\n`;
+      skippedToday.forEach((item) => {
+        const reason = item.notes || 'Marked as cannot attend';
+        block += `   - ${item.title} (${reason})\n`;
+      });
+    }
+  }
+
+  if (healingSummary) {
+    block += `• Real-Time Healing Record: ${healingSummary}\n`;
+  }
+
+  // 3. FULL PLANNED ITINERARY OVERVIEW
+  if (items.length > 0) {
+    block += `\n[PLANNED FULL ITINERARY OVERVIEW]\n`;
+    const dayGroups: Record<number, ItineraryItem[]> = {};
+    items.forEach((item) => {
+      const d = item.dayNumber || 1;
+      if (!dayGroups[d]) dayGroups[d] = [];
+      dayGroups[d].push(item);
+    });
+
+    const dayNumbers = Object.keys(dayGroups).map(Number).sort((a, b) => a - b);
+    dayNumbers.forEach((d) => {
+      const dayItems = dayGroups[d].sort((a, b) => a.orderIndex - b.orderIndex);
+      const isCurrentDay = d === activeDayNum;
+      const dayDateInfo = dateTracking?.dayDateMap?.[d];
+      const dateLabel = dayDateInfo?.dateShort ? ` (${dayDateInfo.dateShort})` : '';
+      const marker = isCurrentDay && dateTracking?.statusType === 'active'
+        ? ' [TODAY / ACTIVE DAY]'
+        : d === dayNumbers[dayNumbers.length - 1]
+        ? ' [FINAL DAY]'
+        : '';
+
+      block += `• Day ${d}${dateLabel}${marker}:\n`;
+      dayItems.forEach((item, idx) => {
+        const timeStr = item.startTime && item.endTime ? `[${item.startTime} - ${item.endTime}] ` : '';
+        const place = item.placeName ? ` at ${item.placeName}` : '';
+        const cat = item.category ? ` (${item.category})` : '';
+        const statusFlag = item.status === 'cannot_attend' ? ' [SKIPPED]' : item.status === 'healed' ? ' [HEALED]' : '';
+        block += `   ${idx + 1}. ${timeStr}${item.title}${place}${cat}${statusFlag}\n`;
+      });
+    });
+  }
+
+  return block.trim();
+}
+
+/**
+ * Builds the complete system instruction for Scout Chat incorporating the exact
+ * context of where the user is travelling and where they stand in the planned itinerary.
+ */
+export function buildChatItinerarySystemInstruction(
+  context?: ChatContextInput | null,
+  now: Date = new Date()
+): string {
+  const contextBlock = buildChatItineraryContextPrompt(context, now);
+
+  if (!contextBlock) {
+    return `You are Scout, a friendly, concise, and knowledgeable AI travel companion. Provide tailored, actionable travel advice, local recommendations, and helpful insights. Format responses with clean, readable Markdown (bullet points, bold text, headings).`;
+  }
+
+  return `You are Scout, a friendly, concise, and knowledgeable AI travel companion.
+
+==================================================
+EXACT TRIP & ITINERARY CONTEXT
+==================================================
+${contextBlock}
+
+==================================================
+INSTRUCTIONS FOR SCOUT CHAT ASSISTANT
+==================================================
+1. Ground all your responses in the user's EXACT STANDING in the planned itinerary and where they are travelling.
+2. If the user asks what to do right now, what is next, where to eat, or for route advice, reference their exact current activity, their next upcoming activity, or tomorrow's plan.
+3. If their trip is upcoming, help them prepare, pack, and plan. If active, help them navigate today's schedule smoothly. If completed, help them reflect or review highlights.
+4. Always respect their flight arrival on Day 1 and flight departure on the final day.
+5. Never assume or guess specific hotel names—refer to accommodations as "Hotel", "the hotel", or "your hotel".
+6. If an activity was skipped or healed, acknowledge the updated schedule and recommendations.
+7. Format your responses with clean, readable Markdown (bullet points, bold highlights, concise paragraphs).`;
+}
+
 export async function sendChatMessage(
   apiKey: string,
   messages: Message[],
-  travelData?: TravelData | null
+  context?: ChatContextInput | null,
+  now: Date = new Date()
 ): Promise<string> {
   const resolvedKey = await getResolvedKey(apiKey);
 
-  const systemInstruction = travelData?.destination
-    ? {
-        role: 'system',
-        parts: [
-          {
-            text: `You are Scout, a friendly, concise, and knowledgeable AI travel companion. The user is planning a trip to ${travelData.destination} from ${travelData.startDate} to ${travelData.endDate}. Provide tailored, actionable travel advice, local recommendations, daily itineraries, and helpful insights suited for this destination and timeframe. Format responses with clean, readable Markdown (bullet points, bold text, headings).`,
-          },
-        ],
-      }
-    : undefined;
+  const systemText = buildChatItinerarySystemInstruction(context, now);
 
   const payload: Record<string, any> = {
     contents: messages.map((msg) => ({
@@ -243,8 +557,11 @@ export async function sendChatMessage(
     })),
   };
 
-  if (systemInstruction) {
-    payload.systemInstruction = systemInstruction;
+  if (systemText) {
+    payload.systemInstruction = {
+      role: 'system',
+      parts: [{ text: systemText }],
+    };
   }
 
   return await requestGeminiContent(resolvedKey, payload, CANDIDATE_MODELS, 'Scout Chat');

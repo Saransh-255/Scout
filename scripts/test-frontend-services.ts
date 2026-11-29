@@ -9,7 +9,14 @@ import {
   findAdvisoryForDestination,
   fetchCountryAdvisory,
 } from '@/services/advisoryApi';
-import { buildTripContextPrompt, getResolvedKey, normalizeHotelItem } from '@/services/gemini';
+import {
+  buildChatItineraryContextPrompt,
+  buildChatItinerarySystemInstruction,
+  buildTripContextPrompt,
+  getResolvedKey,
+  normalizeHotelItem,
+  sendChatMessage,
+} from '@/services/gemini';
 import { calculateNights, formatDisplayDate, toISODateString } from '@/utils/date';
 import {
   deleteItineraryData,
@@ -792,6 +799,273 @@ async function runAll() {
 
     assert.ok(prompt.includes('Paris, France'), 'Should contain destination');
     assert.ok(prompt.includes('Identify what is in this picture'), 'Should use default vision prompt');
+  });
+
+  console.log(`\n--- 6. Testing Scout Chat Exact Itinerary & Travel Context Prompt Builder ---`);
+
+  const mockTripData: any = {
+    _id: 'trip_kyoto_1',
+    destination: 'Kyoto, Japan',
+    title: 'Kyoto Cultural Odyssey',
+    aiSummary: 'A 3-day deep dive into historic temples and gardens.',
+    startDate: '2026-11-15',
+    endDate: '2026-11-17',
+    arrivalTime: '14:30',
+    departureTime: '11:00',
+    preferences: {
+      pacing: 'moderate',
+      interests: ['Temples', 'Tea Ceremonies', 'Local Cuisine'],
+    },
+    travelAdvisory: {
+      country: 'Japan',
+      advisoryLevel: 1,
+      levelDescription: 'Level 1: Exercise Normal Precautions',
+      summary: 'Japan is generally safe with low crime rates.',
+      alertAreas: [],
+      keyPrecautions: ['Keep copies of travel documents'],
+      advisoryUrl: 'https://travel.state.gov/en/international-travel/travel-advisories/japan.html',
+    },
+  };
+
+  const mockItineraryItems: any[] = [
+    {
+      _id: 'item_1',
+      dayNumber: 1,
+      orderIndex: 0,
+      title: 'Hotel Check-in',
+      placeName: 'Hotel',
+      category: 'lodging',
+      startTime: '15:00',
+      endTime: '16:00',
+      description: 'Check in at the hotel.',
+    },
+    {
+      _id: 'item_2',
+      dayNumber: 1,
+      orderIndex: 1,
+      title: 'Gion Evening Walk',
+      placeName: 'Gion District',
+      category: 'sightseeing',
+      startTime: '17:00',
+      endTime: '19:00',
+      description: 'Stroll through lantern-lit historic alleys.',
+    },
+    {
+      _id: 'item_3',
+      dayNumber: 2,
+      orderIndex: 0,
+      title: 'Kinkaku-ji Temple Visit',
+      placeName: 'Kinkaku-ji',
+      category: 'culture',
+      startTime: '09:00',
+      endTime: '11:00',
+      description: 'Visit the Golden Pavilion.',
+    },
+    {
+      _id: 'item_4',
+      dayNumber: 2,
+      orderIndex: 1,
+      title: 'Arashiyama Bamboo Grove',
+      placeName: 'Arashiyama',
+      category: 'sightseeing',
+      startTime: '12:00',
+      endTime: '14:00',
+      description: 'Walk through towering bamboo paths.',
+    },
+    {
+      _id: 'item_5',
+      dayNumber: 2,
+      orderIndex: 2,
+      title: 'Traditional Tea Ceremony',
+      placeName: 'Tea House',
+      category: 'culture',
+      startTime: '15:00',
+      endTime: '16:30',
+      description: 'Participate in matcha preparation.',
+    },
+    {
+      _id: 'item_6',
+      dayNumber: 3,
+      orderIndex: 0,
+      title: 'Hotel Check-out',
+      placeName: 'Hotel',
+      category: 'lodging',
+      startTime: '08:30',
+      endTime: '09:30',
+      description: 'Check out of the hotel before flight.',
+    },
+  ];
+
+  test('buildChatItineraryContextPrompt provides exact destination, dates, duration, arrival/departure, and travel advisory', () => {
+    const prompt = buildChatItineraryContextPrompt(
+      {
+        trip: mockTripData,
+        itineraryItems: mockItineraryItems,
+      },
+      new Date(2026, 10, 16, 10, 0, 0)
+    );
+
+    assert.ok(prompt.includes('[EXACT CONTEXT: WHERE THE USER IS TRAVELLING]'));
+    assert.ok(prompt.includes('Destination: Kyoto, Japan'));
+    assert.ok(prompt.includes('Trip Title: Kyoto Cultural Odyssey'));
+    assert.ok(prompt.includes('Travel Dates: 2026-11-15 to 2026-11-17 (2 nights'));
+    assert.ok(prompt.includes('Day 1 Arrival Time: 14:30'));
+    assert.ok(prompt.includes('Final Day Departure Time: 11:00'));
+    assert.ok(prompt.includes('Travel Pacing: moderate'));
+    assert.ok(prompt.includes('Temples, Tea Ceremonies, Local Cuisine'));
+    assert.ok(prompt.includes('Level 1: Level 1: Exercise Normal Precautions'));
+    assert.ok(prompt.includes('Official Advisory Reference URL: https://travel.state.gov/'));
+  });
+
+  test('buildChatItineraryContextPrompt provides exact standing during active trip (Day 2, Happening Now, Next Up, Completed)', () => {
+    // Current time: Day 2 (Nov 16, 2026) at 10:00 AM
+    // Item 3 is 09:00 - 11:00 (happening now)
+    // Item 4 is 12:00 - 14:00 (next up)
+    // Item 5 is 15:00 - 16:30 (next up)
+    const activeNow = new Date(2026, 10, 16, 10, 0, 0);
+
+    const prompt = buildChatItineraryContextPrompt(
+      {
+        trip: mockTripData,
+        itineraryItems: mockItineraryItems,
+      },
+      activeNow
+    );
+
+    assert.ok(prompt.includes('[EXACT CONTEXT: WHERE THE USER STANDS IN THE PLANNED ITINERARY]'));
+    assert.ok(prompt.includes('Overall Trip Standing: 🟢 ACTIVE TRIP'));
+    assert.ok(prompt.includes('Current Active Itinerary Day: Day 2 of 3'));
+
+    // Check today's breakdown
+    assert.ok(prompt.includes("[TODAY'S SCHEDULE BREAKDOWN (DAY 2)]"));
+    assert.ok(prompt.includes('📍 CURRENTLY HAPPENING NOW:'));
+    assert.ok(prompt.includes('[09:00 - 11:00] Kinkaku-ji Temple Visit at Kinkaku-ji'));
+    assert.ok(prompt.includes('⏳ NEXT UP TODAY:'));
+    assert.ok(prompt.includes('Arashiyama Bamboo Grove'));
+    assert.ok(prompt.includes('Traditional Tea Ceremony'));
+
+    // Check full planned itinerary overview
+    assert.ok(prompt.includes('[PLANNED FULL ITINERARY OVERVIEW]'));
+    assert.ok(prompt.includes('Day 1'));
+    assert.ok(prompt.includes('Day 2'));
+    assert.ok(prompt.includes('Day 3'));
+    assert.ok(prompt.includes('[TODAY / ACTIVE DAY]'));
+    assert.ok(prompt.includes('[FINAL DAY]'));
+  });
+
+  test('buildChatItineraryContextPrompt provides exact standing for upcoming trip with countdown', () => {
+    // Current time: 5 days before trip start (Nov 10, 2026)
+    const upcomingNow = new Date(2026, 10, 10, 12, 0, 0);
+
+    const prompt = buildChatItineraryContextPrompt(
+      {
+        trip: mockTripData,
+        itineraryItems: mockItineraryItems,
+      },
+      upcomingNow
+    );
+
+    assert.ok(prompt.includes('Overall Trip Standing: ⏳ UPCOMING TRIP'));
+    assert.ok(prompt.includes('Starts in 5 days'));
+    assert.ok(prompt.includes('The user is in pre-trip planning mode'));
+  });
+
+  test('buildChatItineraryContextPrompt tracks skipped and healed items accurately', () => {
+    const itemsWithSkipped = mockItineraryItems.map((item) => {
+      if (item._id === 'item_4') {
+        return {
+          ...item,
+          status: 'cannot_attend',
+          notes: 'Bamboo grove closed due to high winds',
+        };
+      }
+      if (item._id === 'item_5') {
+        return {
+          ...item,
+          status: 'healed',
+        };
+      }
+      return item;
+    });
+
+    const prompt = buildChatItineraryContextPrompt(
+      {
+        trip: mockTripData,
+        itineraryItems: itemsWithSkipped,
+        healingSummary: 'Replaced outdoor grove with indoor tea ceremony.',
+      },
+      new Date(2026, 10, 16, 13, 0, 0)
+    );
+
+    assert.ok(prompt.includes('⚠️ SKIPPED (COULD NOT ATTEND) TODAY:'));
+    assert.ok(prompt.includes('Bamboo grove closed due to high winds'));
+    assert.ok(prompt.includes('[✨ Healed Replacement]'));
+    assert.ok(prompt.includes('Real-Time Healing Record: Replaced outdoor grove with indoor tea ceremony.'));
+  });
+
+  await testAsync('sendChatMessage sends request with systemInstruction containing exact trip and itinerary standing context', async () => {
+    let capturedSystemInstruction = '';
+    const prevFetch = global.fetch;
+
+    try {
+      await saveSecureApiKey('mock-key-for-chat');
+
+      (global as any).fetch = async (url: string | URL | Request, init?: any) => {
+        const urlStr = typeof url === 'string' ? url : (url as any).url || url.toString();
+        if (urlStr.includes('generativelanguage.googleapis.com')) {
+          const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+          capturedSystemInstruction = body.systemInstruction?.parts?.[0]?.text || '';
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [{ text: 'Here are the best matcha spots near Kinkaku-ji.' }],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return prevFetch(url, init);
+      };
+
+      const reply = await sendChatMessage(
+        'mock-key-for-chat',
+        [{ role: 'user', content: 'What should I do right now?' }],
+        {
+          trip: mockTripData,
+          itineraryItems: mockItineraryItems,
+        },
+        new Date(2026, 10, 16, 10, 0, 0)
+      );
+
+      assert.strictEqual(reply, 'Here are the best matcha spots near Kinkaku-ji.');
+      assert.ok(
+        capturedSystemInstruction.includes('[EXACT CONTEXT: WHERE THE USER IS TRAVELLING]'),
+        'System instruction must contain where user is travelling'
+      );
+      assert.ok(
+        capturedSystemInstruction.includes('[EXACT CONTEXT: WHERE THE USER STANDS IN THE PLANNED ITINERARY]'),
+        'System instruction must contain where user stands in the itinerary'
+      );
+      assert.ok(
+        capturedSystemInstruction.includes('Kyoto, Japan'),
+        'System instruction must include destination'
+      );
+      assert.ok(
+        capturedSystemInstruction.includes('Kinkaku-ji Temple Visit'),
+        'System instruction must include current activity'
+      );
+      assert.ok(
+        capturedSystemInstruction.includes('[PLANNED FULL ITINERARY OVERVIEW]'),
+        'System instruction must include full multi-day itinerary'
+      );
+    } finally {
+      (global as any).fetch = prevFetch;
+      await deleteSecureApiKey();
+    }
   });
 
   console.log(`\n========================================`);

@@ -16,7 +16,7 @@ import { ItineraryView } from '@/components/itinerary/ItineraryView';
 import { ScoutLensModal } from '@/components/lens/ScoutLensModal';
 import { useAuth, useTravel } from '@/context';
 import { sendChatMessage } from '@/services/gemini';
-import { ActiveTripContext, Message } from '@/types/chat';
+import { ActiveTripContext, ChatContextInput, Message } from '@/types/chat';
 import { Trip } from '@/types/itinerary';
 import { getItineraryDateTracking } from '@/utils/date';
 
@@ -100,6 +100,16 @@ export default function MainAppScreen() {
     }
   }, [savedItinerary, travelData?.destination]);
 
+  const chatContext: ChatContextInput = useMemo(
+    () => ({
+      travelData,
+      trip: activeTrip || savedItinerary?.trip,
+      itineraryItems: savedItinerary?.itineraryItems,
+      healingSummary: savedItinerary?.healingSummary,
+    }),
+    [travelData, activeTrip, savedItinerary]
+  );
+
   const handleSendMessage = async () => {
     if (!inputMessage.trim() || isLoading || !apiKey) return;
 
@@ -109,7 +119,7 @@ export default function MainAppScreen() {
     setIsLoading(true);
 
     try {
-      const responseText = await sendChatMessage(apiKey, newMessages, travelData);
+      const responseText = await sendChatMessage(apiKey, newMessages, chatContext);
       setMessages([...newMessages, { role: 'assistant', content: responseText }]);
     } catch (error: any) {
       setMessages([
